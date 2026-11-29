@@ -31,8 +31,10 @@
 #include "crypto.h"
 #include "device.h"
 #include "digest.h"
+#include "discovery.h"
 #include "ecdsa.h"
 #include "graph.h"
+#include "http.h"
 #include "logger.h"
 #include "names.h"
 #include "net.h"
@@ -81,6 +83,14 @@ bool node_read_ecdsa_public_key(node_t *n) {
 	init_configuration(&config);
 
 	if(!read_host_config(&config, n->name, true)) {
+		/* A peer we only know from a discovery record has no host file yet,
+		 * but the record carries its public key. */
+		discovery_entry_t *e = discovery_enabled ? discovery_lookup(n->name) : NULL;
+
+		if(e && e->pubkey) {
+			n->ecdsa = ecdsa_set_base64_public_key(e->pubkey);
+		}
+
 		goto exit;
 	}
 
@@ -402,6 +412,27 @@ bool setup_myself_reloadable(void) {
 
 	get_config_bool(lookup_config(&config_tree, "DirectOnly"), &directonly);
 	get_config_bool(lookup_config(&config_tree, "LocalDiscovery"), &localdiscovery);
+
+	get_config_int(lookup_config(&config_tree, "DiscoveryInterval"), &discovery_interval);
+
+	if(discovery_interval < 10) {
+		discovery_interval = 10;
+	}
+
+	get_config_bool(lookup_config(&config_tree, "DiscoveryTLSVerify"), &http_verify_peer);
+
+	for(config_t *cfg = lookup_config(&config_tree, "Discovery"); cfg; cfg = lookup_config_next(&config_tree, cfg)) {
+		char *url = NULL;
+		char *err = NULL;
+		get_config_string(cfg, &url);
+
+		if(url && *url && !discovery_add(url, &err)) {
+			logger(DEBUG_ALWAYS, LOG_ERR, "Invalid Discovery statement in %s line %d: %s", cfg->file, cfg->line, err ? err : "unknown error");
+		}
+
+		free(err);
+		free(url);
+	}
 
 	char *rmode = NULL;
 
@@ -1271,6 +1302,18 @@ bool setup_network(void) {
 	/* Run subnet-up scripts for our own subnets */
 
 	subnet_update(myself, NULL, true);
+
+	/*
+	  Peer discovery.  This happens late, after the device and the listening
+	  sockets are up, so that a slow or dead discovery endpoint never delays
+	  the interface becoming available.  Peers found here are simply written
+	  to the hosts/ directory, which is where the rest of tinc expects them.
+	*/
+	if(discovery_enabled) {
+		logger(DEBUG_ALWAYS, LOG_NOTICE, "Discovering peers");
+		discovery_poll(true);
+		discovery_start_timer();
+	}
 
 	return true;
 }

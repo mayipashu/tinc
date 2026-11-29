@@ -123,6 +123,52 @@ without requiring
 variables.
 .Pp
 Note: it is not possible to connect to nodes using zero (system-assigned) ports in this way.
+.It Va Discovery Li = Ar URL
+Fetch the list of VPN nodes from an external source instead of configuring
+.Va Address
+for every peer by hand.
+The URL may use one of the following schemes:
+.Bl -tag -width "txt://domain.tld at name" -compact
+.It Li txt://domain.tld
+Read the TXT record(s) of the given domain name.
+.It Li txt://domain.tld@name
+Read the TXT record(s), but treat them as describing the node
+.Ar name
+only.
+.It Li http://host/path , https://host/path
+Read the body of an HTTP(S) response.
+.El
+.Pp
+The document contains one or more stanzas in the tinc host file syntax, each
+describing a node with
+.Va Name ,
+.Va Address ,
+.Va Ed25519PublicKey
+and optionally
+.Va Subnet
+statements.
+Peers found this way are written to
+.Pa hosts/NODE
+in a block marked
+.Qq # tinc-discovery: ,
+and are connected to like any other node.
+Unknown configuration variables in a document are ignored, so a document can
+never inject options such as
+.Va Scripts .
+.Pp
+This variable may be specified multiple times.
+See
+.Pa doc/DISCOVERY
+for the full record format.
+.It Va DiscoveryInterval Li = Ar seconds Pq 300
+How often to refresh the discovery documents.
+The minimum is 10 seconds.
+A failed refresh is retried with exponential backoff.
+.It Va DiscoveryTLSVerify Li = yes | no Pq yes
+Whether to verify the certificate of an
+.Ql https://
+discovery endpoint.
+Disable this only for a self-signed server on a network you control.
 .It Va BindToAddress Li = Ar address Op Ar port
 This is the same as
 .Va ListenAddress ,

@@ -1,0 +1,186 @@
+# Peer discovery over DNS TXT records and HTTP(S)
+
+This document describes the `Discovery` feature added to this fork of tinc, the
+`tinc up` command that removes most of the boilerplate, and the record format
+they share.  The design follows EasyTier's manual peer discovery: instead of
+telling every node about every other node, each node is told where to *look up*
+the list of peers, and tinc resolves it periodically.
+
+The important difference from EasyTier: discovery records are ordinary tinc host
+files, so the Ed25519 public key travels with the address.  An attacker who can
+spoof the record cannot impersonate a node; the normal tinc authentication still
+applies.  Discovery only replaces the *addressing*, never the *authentication*.
+
+## Quick start
+
+One command, on each machine:
+
+```sh
+tinc up --name mynode --ip 10.42.0.2 --bridge br-lan txt://vpn.example.com
+```
+
+That creates `/usr/local/etc/tinc/mynode/`, generates the Ed25519 key pair,
+writes a `tinc.conf` in L2 (switch) mode, writes a `tinc-up` script that assigns
+the address and plugs the tap interface into the LAN bridge, and starts `tincd`.
+
+To publish the list of peers, collect the output of
+
+```sh
+tinc -c /usr/local/etc/tinc/mynode record
+```
+
+from every node and put it into one document (see the format below).  Serve it
+from a web server or store it in DNS, and point every node at it.
+
+## The `Discovery` variable
+
+`Discovery` (server config, may be repeated) takes a URL.  Three schemes are
+accepted:
+
+| URL                       | Meaning                                                     |
+|---------------------------|-------------------------------------------------------------|
+| `txt://domain.tld`        | DNS TXT record(s) of `domain.tld`                            |
+| `txt://domain.tld@name`   | Same, but the record describes only the node called `name`   |
+| `http://host/path`        | Body of the HTTP response                                    |
+| `https://host/path`       | Same over TLS                                                |
+
+Related variables:
+
+| Variable              | Default | Meaning                                                        |
+|-----------------------|---------|----------------------------------------------------------------|
+| `DiscoveryInterval`   | `300`   | Seconds between refreshes (minimum 10)                          |
+| `DiscoveryTLSVerify`  | `yes`   | Verify HTTPS certificates.  `no` allows self-signed endpoints   |
+| `TINC_DNS_SERVER`     | -       | Environment: override the resolver used for `txt://`, e.g. `127.0.0.1:5353` |
+
+Peers found through discovery are written to `hosts/<name>`, in a block marked
+`# tinc-discovery:`.  The rest of the file is preserved, so you can still add
+options by hand.  A failed refresh is retried with exponential backoff, capped
+at one hour.
+
+## Record format
+
+A record document is a sequence of tinc host file stanzas:
+
+```
+Name = alice
+Address = 203.0.113.10 655
+Subnet = 10.42.0.1/32
+Ed25519PublicKey = WcthYyo1tHLOQgrAOxfZAjqPykSdn5/V4IM48LF7uoP
+
+Name = bob
+Address = 203.0.113.11 655
+Subnet = 10.42.0.2/32
+Ed25519PublicKey = tUWHcewHn3uAR1XXpOox7O+PZpIRFxvy6vhMGRg9y1L
+```
+
+Recognised keys:
+
+| Key                | Required | Notes                                                |
+|--------------------|----------|------------------------------------------------------|
+| `Name`             | yes      | Node name, `[A-Za-z0-9_]`                             |
+| `Address`          | yes      | `host port`, `host:port` or `host` (port then 655)    |
+| `Endpoint`         | no       | Alias for `Address`                                   |
+| `Port`             | no       | Applied to a preceding `Address` without a port       |
+| `Ed25519PublicKey` | strongly recommended | Without it the peer cannot be authenticated |
+| `Subnet`           | no       | May be repeated; use `A.B.C.D/32` for a host address  |
+
+Everything else is ignored on purpose.  A discovery document must never be able
+to inject configuration such as `Scripts`, because that would turn a compromised
+web server into remote code execution on every node.
+
+### Accepted variations
+
+Real deployments publish records in different ways, so the parser is forgiving:
+
+* **One TXT record per peer**, containing several `key = value` lines.  This is
+  the recommended form.  In a zone file:
+
+  ```
+  vpn.example.com. 300 IN TXT "Name = alice" "Address = 203.0.113.10 655" "Subnet = 10.42.0.1/32"
+  vpn.example.com. 300 IN TXT "Name = bob"   "Address = 203.0.113.11 655" "Subnet = 10.42.0.2/32"
+  ```
+
+  Character strings inside one record are concatenated, and a blank line is
+  inserted between records.  Each record must describe its node completely,
+  because **DNS servers return the records of an RRset in arbitrary order** --
+  this is why "one key per TXT record" does not work.
+
+* **A literal `\n`** may be used instead of a real line break inside a record,
+  and `;` may separate `key = value` pairs.  Both are common conventions:
+
+  ```
+  txt-record=vpn.example.com,"Name = alice; Address = 203.0.113.10 655"
+  ```
+
+* **One HTTP document** with all nodes, separated by blank lines as above.
+
+* **A bare address list**, when the document contains no `=` at all.  The node
+  name is then derived from the host (`10.0.0.9:7777` becomes `10_0_0_9`):
+
+  ```
+  203.0.113.10:655
+  203.0.113.11:655
+  ```
+
+  This form has no public keys, so it is only useful for testing.
+
+### Publishing in DNS
+
+Any DNS provider that lets you create TXT records works.  Keep in mind that a
+TXT record can be long -- several `key = value` lines plus a base64 key easily
+exceeds 512 bytes, which is why tinc retries over TCP when an answer is
+truncated.  The DNS client never uses `res_query()`/libresolv, so it also works
+on musl libc (OpenWrt, Alpine).
+
+### Publishing over HTTP
+
+Serve the document from any web server.  `ETag` and `Last-Modified` are honoured,
+so unchanged documents cost one conditional request (HTTP 304) per interval.
+Redirects are followed, including relative ones.
+
+HTTPS uses OpenSSL, which tinc already links against; no additional dependency
+is needed.  Certificates are verified against the system CA bundle.  For a
+self-signed endpoint, set:
+
+```
+DiscoveryTLSVerify = no
+```
+
+## How the pieces fit together
+
+1. `tincd` reads the `Discovery` statements during startup and fetches each
+   document before it dials any peer.
+2. Each stanza becomes a `hosts/<name>` file, with the `Address`, the
+   `Ed25519PublicKey` and any `Subnet` lines.
+3. Peers that are only known from discovery are added to the node tree, so that
+   `AutoConnect` can dial them.  Incoming connections from such peers are
+   accepted: the identity is still verified against the key in the record.
+4. A timer refreshes the documents every `DiscoveryInterval` seconds and
+   triggers an immediate retry, so a changed address is picked up quickly.
+5. If the address of a known peer changes, its address cache is reset, so the
+   next connection attempt uses the new address rather than the stale one.
+
+## Security notes
+
+* Discovery replaces addressing, not authentication.  Always publish
+  `Ed25519PublicKey`; without it, discovery degrades to "trust whoever answers
+  at that address", which is what tinc's normal `Address` handling already does.
+* `Subnet` statements from a record are validated, and anything that is not a
+  known safe key is dropped.  Scripts and other executable options cannot be
+  injected.
+* Polling is unauthenticated by nature.  Use HTTPS if the document is not on a
+  trusted network, otherwise an on-path attacker can redirect you to a host of
+  their choosing -- they still cannot impersonate a node without its key.
+* `DiscoveryTLSVerify = no` disables certificate verification entirely.  Only
+  use it on a network you control.
+
+## Limitations
+
+* Discovery documents are read into `hosts/`, so a node still needs the other
+  node's public key somewhere.  Publishing it in the record is what makes the
+  zero-configuration case work.
+* A record without an `Address` is discarded; there is no rendezvous or NAT
+  traversal beyond what tinc already does (UDP hole punching between nodes that
+  can reach each other, `Proxy`, `UPnP`).
+* Changing `Discovery` requires a restart or a `tinc reload`; the fetch itself
+  happens during startup.

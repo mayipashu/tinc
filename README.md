@@ -21,6 +21,55 @@ Although tinc 1.1 will be protocol compatible with tinc 1.0.x, the functionality
 of the tinc program may still change, and the control socket protocol is not
 fixed yet.
 
+## Peer discovery: no more per-peer configuration (fork)
+
+Upstream tinc requires you to copy every peer's `Address` into
+`hosts/<name>`. This fork adds a `Discovery` variable, inspired by EasyTier's
+manual peer discovery, that removes that step while keeping tinc's
+authentication: a record carries the node's `Ed25519PublicKey` together with its
+address, so a spoofed record cannot impersonate a peer.
+
+One line starts a completely functional L2 node:
+
+```sh
+tinc up --name mynode --ip 10.42.0.2 --bridge br-lan txt://vpn.example.com
+```
+
+It generates the keys, writes a switch-mode `tinc.conf`, creates a `tinc-up`
+script that assigns the address and adds the tap interface to `br-lan`, and
+starts `tincd`.  `tinc record` prints this node's entry for the shared document;
+`tinc down` stops the daemon.
+
+Discovery sources are URLs:
+
+```
+Discovery = txt://vpn.example.com
+Discovery = https://vpn.example.com/nodes
+```
+
+The document is a list of tinc host file stanzas, one per node:
+
+```
+Name = alice
+Address = 203.0.113.10 655
+Subnet = 10.42.0.1/32
+Ed25519PublicKey = WcthYyo1tHLOQgrAOxfZAjqPykSdn5/V4IM48LF7uoP
+```
+
+See [doc/DISCOVERY](doc/DISCOVERY) for the full format, the accepted variations
+(one TXT record per peer, `;` separated pairs, literal `\n`, bare address
+lists), and the security notes.
+
+Highlights:
+
+* TXT lookups use a small built-in DNS client, so they work on musl/OpenWrt
+  where `libresolv` is missing, and they retry over TCP when the answer is
+  truncated (TXT records are often larger than 512 bytes).
+* HTTP(S) uses the OpenSSL that tinc already links against -- no libcurl
+  dependency -- with `ETag`/`Last-Modified` revalidation and redirect support.
+* Peers are materialised as ordinary host files, so the rest of tinc (scripts,
+  `tinc dump`, `Subnet` handling) needs no changes.
+
 # Documentation
 
 See [QUICKSTART.md](QUICKSTART.md) for a quick guide to get tinc up and running.

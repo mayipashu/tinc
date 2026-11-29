@@ -22,6 +22,7 @@
 
 #include "conf.h"
 #include "connection.h"
+#include "discovery.h"
 #include "control.h"
 #include "control_common.h"
 #include "cipher.h"
@@ -423,8 +424,27 @@ bool id_h(connection_t *c, const char *request) {
 		c->config_tree = create_configuration();
 
 		if(!read_host_config(c->config_tree, c->name, false)) {
-			logger(DEBUG_ALWAYS, LOG_ERR, "Peer %s had unknown identity (%s)", c->hostname, c->name);
-			return false;
+			/*
+			  Accept peers that we only know from a discovery record: the
+			  record carries their Ed25519 public key, so the identity is
+			  still verified, we just never wrote a host file for them.
+			  An empty config tree means "no password, no extra options".
+			*/
+			discovery_entry_t *e = discovery_enabled ? discovery_lookup(c->name) : NULL;
+
+			if(!e || !e->pubkey) {
+				logger(DEBUG_ALWAYS, LOG_ERR, "Peer %s had unknown identity (%s)", c->hostname, c->name);
+				return false;
+			}
+
+			config_t *keycfg = new_config();
+			keycfg->variable = xstrdup("Ed25519PublicKey");
+			keycfg->value = xstrdup(e->pubkey);
+			keycfg->file = NULL;
+			keycfg->line = 0;
+			config_add(c->config_tree, keycfg);
+
+			logger(DEBUG_CONNECTIONS, LOG_INFO, "Peer %s (%s) is known from a discovery record", c->name, c->hostname);
 		}
 
 		if(experimental && !ecdsa_active(c->ecdsa)) {

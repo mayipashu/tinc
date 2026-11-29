@@ -118,8 +118,11 @@ subdir('chacha-poly1305')
 src_lib_common = [
   'conf.c',
   'console.c',
+  'discovery.c',
+  'dnstxt.c',
   'dropin.c',
   'fs.c',
+  'http.c',
   'keys.c',
   'list.c',
   'logger.c',
@@ -140,6 +143,7 @@ src_tinc = [
   'ifconfig.c',
   'info.c',
   'invitation.c',
+  'oneline.c',
   'top.c',
 ]
 
@@ -151,6 +155,7 @@ src_tincd = [
   'conf_net.c',
   'connection.c',
   'control.c',
+  'discovery_daemon.c',
   'dummy_device.c',
   'edge.c',
   'event.c',

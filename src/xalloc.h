@@ -69,6 +69,15 @@ static inline char *xstrdup(const char *s) {
 	return p;
 }
 
+static inline char *xstrndup(const char *s, size_t n) ATTR_MALLOC ATTR_NONNULL;
+static inline char *xstrndup(const char *s, size_t n) {
+	size_t len = strnlen(s, n);
+	char *p = xmalloc(len + 1);
+	memcpy(p, s, len);
+	p[len] = 0;
+	return p;
+}
+
 static inline int xvasprintf(char **strp, const char *fmt, va_list ap) ATTR_FORMAT(printf, 2, 0);
 static inline int xvasprintf(char **strp, const char *fmt, va_list ap) {
 #ifdef HAVE_WINDOWS

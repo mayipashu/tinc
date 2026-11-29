@@ -34,6 +34,7 @@
 #include "info.h"
 #include "invitation.h"
 #include "names.h"
+#include "oneline.h"
 #include "rsagen.h"
 #include "utils.h"
 #include "tincctl.h"
@@ -194,6 +195,9 @@ static void usage(bool status) {
 		        "  exchange-all               Same as export-all followed by import\n"
 		        "  invite NODE [...]          Generate an invitation for NODE\n"
 		        "  join INVITATION            Join a VPN using an INVITATION\n"
+		        "  up [OPTIONS] URL...        Create a node configuration and start tinc in one go.\n"
+		        "  down                       Stop tinc started with `up'.\n"
+		        "  record                     Print our own discovery record.\n"
 		        "  network [NETNAME]          List all known networks, or switch to the one named NETNAME.\n"
 		        "  fsck                       Check the configuration files for problems.\n"
 		        "  sign [FILE]                Generate a signed version of a file.\n"
@@ -1047,7 +1051,7 @@ static int cmd_start(int argc, char *argv[]) {
 #endif
 }
 
-static int cmd_stop(int argc, char *argv[]) {
+int cmd_stop(int argc, char *argv[]) {
 	(void)argv;
 
 	if(argc > 1) {
@@ -1690,6 +1694,9 @@ const var_t variables[] = {
 	{"DecrementTTL", VAR_SERVER | VAR_SAFE},
 	{"Device", VAR_SERVER},
 	{"DeviceStandby", VAR_SERVER},
+	{"Discovery", VAR_SERVER | VAR_MULTIPLE | VAR_SAFE},
+	{"DiscoveryInterval", VAR_SERVER | VAR_SAFE},
+	{"DiscoveryTLSVerify", VAR_SERVER | VAR_SAFE},
 	{"DeviceType", VAR_SERVER},
 	{"DirectOnly", VAR_SERVER | VAR_SAFE},
 	{"Ed25519PrivateKeyFile", VAR_SERVER},
@@ -3040,6 +3047,9 @@ static const struct {
 	{"exchange-all", cmd_exchange_all, false},
 	{"invite", cmd_invite, false},
 	{"join", cmd_join, false},
+	{"up", cmd_up, false},
+	{"down", cmd_down, false},
+	{"record", cmd_record, false},
 	{"network", cmd_network, false},
 	{"fsck", cmd_fsck, false},
 	{"sign", cmd_sign, false},
