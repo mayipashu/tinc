@@ -101,6 +101,30 @@ typedef struct vpn_packet_t {
 	uint8_t data[MAXSIZE];
 } vpn_packet_t;
 
+/*
+ * Bare hole-punching probe
+ *
+ * A node that can only reach its peers through a relay has no SPTPS session
+ * with them, so the ordinary probe (a PKT_PROBE record) can neither be sent
+ * nor be understood.  This is a self-contained datagram that carries no
+ * payload and needs no key: it only proves to both NATs that the other side
+ * is sending too, which is all a hole punch requires.
+ *
+ * Layout: magic (4) | version (1) | type (1) | sender id (6) | target id (6) | nonce (8)
+ *
+ * The leading 0xFF byte cannot start a valid SPTPS datagram, whose first byte
+ * is the version field and is 0, so old nodes simply drop these packets.
+ */
+#define BARE_PROBE_MAGIC0 0xFF
+#define BARE_PROBE_MAGIC1 't'
+#define BARE_PROBE_MAGIC2 'p'
+#define BARE_PROBE_MAGIC3 'h'
+#define BARE_PROBE_VERSION 1
+#define BARE_PROBE_REQUEST 0
+#define BARE_PROBE_REPLY 1
+/* magic (4) + version (1) + type (1) + sender id (6) + target id (6) + nonce (8) */
+#define BARE_PROBE_SIZE (4 + 1 + 1 + sizeof(node_id_t) * 2 + 8)
+
 /* Packet types when using SPTPS */
 
 #define PKT_COMPRESSED 1
@@ -218,6 +242,10 @@ extern void retry(void);
 extern int reload_configuration(void);
 extern void load_all_nodes(void);
 extern void try_tx(struct node_t *n, bool mtu);
+/* Send a UDP probe to n without requiring a data encryption key. */
+extern void try_udp_probe(struct node_t *n);
+/* Record the address a peer was observed at (its NAT mapping). */
+extern void update_node_reflexive(struct node_t *n, const sockaddr_t *sa);
 extern void tarpit(int fd);
 
 #ifndef HAVE_WINDOWS

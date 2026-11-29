@@ -22,6 +22,36 @@
 
 #include "system.h"
 
+/*
+  Options shared by `tinc up` (command line) and `tinc up --config FILE`
+  (declarative profile).  Kept in the header so profile.c can build one.
+*/
+typedef struct up_options_t {
+	const char *name;
+	const char *ipv4;               /* "10.42.0.2" */
+	const char *prefix;             /* "24" */
+	const char *iface;              /* tap interface name */
+	const char *bridge;             /* bridge to add the tap to */
+	const char *mac;                /* MAC address for the tap */
+	const char *address;            /* our externally reachable address */
+	const char *mode;               /* "switch" (default), "hub" or "router" */
+	char **discovery;
+	int discovery_count;
+	int mtu;
+	bool start;
+	bool force;
+	bool print_record;
+	const char *profile;            /* --config FILE */
+} up_options_t;
+
+/* Steps, exposed so profile.c can reuse them. */
+extern bool oneline_write_config(const up_options_t *opts, const char *port,
+                                 int discovery_interval, bool tls_verify, bool set_tls_verify);
+extern bool oneline_ensure_keys(const char *name);
+extern bool oneline_write_subnets(const up_options_t *opts);
+extern bool oneline_write_scripts(const up_options_t *opts);
+extern int oneline_start_daemon(bool force);
+
 /* Implements `tinc up [options] DISCOVERY-URL...`. */
 extern int cmd_up(int argc, char *argv[]);
 

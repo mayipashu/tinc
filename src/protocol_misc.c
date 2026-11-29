@@ -214,6 +214,44 @@ bool send_udp_info(node_t *from, node_t *to) {
 	return x;
 }
 
+/*
+  Tell a peer the reflexive address at which we observe another peer.
+
+  This is the missing half of hole punching for a "both behind NAT" topology.
+  ADD_EDGE only carries the address a node claims for itself, which behind NAT
+  is its *local* port and therefore useless.  We, the relay, see the real
+  mapping, so we pass it on.  Upstream already has UDP_INFO for this, but it is
+  only emitted when data happens to be relayed, so idle pairs never get it.
+*/
+bool send_reflexive_info(node_t *peer, node_t *other) {
+	if(peer == myself || other == myself || peer == other) {
+		return true;
+	}
+
+	if(!other->has_reflexive_address) {
+		return true;
+	}
+
+	if(!peer->connection) {
+		/* We can only whisper into an existing meta connection. */
+		return true;
+	}
+
+	if((peer->options >> 24) < 5) {
+		return true;
+	}
+
+	char *address = NULL;
+	char *port = NULL;
+	sockaddr2str(&other->reflexive_address, &address, &port);
+
+	bool result = send_request(peer->connection, "%d %s %s %s %s", UDP_INFO, other->name, peer->name, address, port);
+
+	free(address);
+	free(port);
+	return result;
+}
+
 bool udp_info_h(connection_t *c, const char *request) {
 	char from_name[MAX_STRING_SIZE];
 	char to_name[MAX_STRING_SIZE];

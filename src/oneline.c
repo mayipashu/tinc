@@ -41,6 +41,7 @@
 #include "names.h"
 #include "netutl.h"
 #include "oneline.h"
+#include "profile.h"
 #include "rsagen.h"
 #include "subnet.h"
 #include "tincctl.h"
@@ -49,23 +50,6 @@
 #include "xalloc.h"
 
 #ifndef HAVE_WINDOWS
-
-typedef struct up_options_t {
-	const char *name;
-	const char *ipv4;               /* "10.42.0.2" */
-	const char *prefix;             /* "24" */
-	const char *iface;              /* tap interface name */
-	const char *bridge;             /* bridge to add the tap to */
-	const char *mac;                /* MAC address for the tap */
-	const char *address;            /* our externally reachable address */
-	const char *application;        /* what to join, text only */
-	char **discovery;
-	int discovery_count;
-	const char *mode;               /* "switch" (default), "hub" or "router" */
-	bool start;
-	bool force;
-	bool print_record;
-} up_options_t;
 
 static int run(char *const argv[]) {
 	pid_t pid = fork();
@@ -123,7 +107,7 @@ static bool command_exists(const char *command) {
   us a tap interface; the simplest way to make it useful is to put it into the
   LAN bridge, which makes every tinc node look like a machine on the same LAN.
 */
-static bool write_tinc_up(const up_options_t *opts) {
+bool oneline_write_tinc_up(const up_options_t *opts) {
 	char filename[PATH_MAX];
 	snprintf(filename, sizeof(filename), "%s" SLASH "tinc-up", confbase);
 
@@ -157,7 +141,7 @@ static bool write_tinc_up(const up_options_t *opts) {
 	return true;
 }
 
-static bool write_tinc_down(const up_options_t *opts) {
+bool oneline_write_tinc_down(const up_options_t *opts) {
 	(void)opts;
 	char filename[PATH_MAX];
 	snprintf(filename, sizeof(filename), "%s" SLASH "tinc-down", confbase);
@@ -176,7 +160,7 @@ static bool write_tinc_down(const up_options_t *opts) {
 }
 
 /* Create the key pair and write it into hosts/<name>, if not present yet. */
-static bool ensure_keys(const char *name, const char *directive_prefix) {
+bool oneline_ensure_keys_ex(const char *name, const char *directive_prefix) {
 	char pubfile[PATH_MAX];
 	snprintf(pubfile, sizeof(pubfile), "%s" SLASH "hosts" SLASH "%s", confbase, name);
 
@@ -308,7 +292,8 @@ static bool ensure_keys(const char *name, const char *directive_prefix) {
 	return true;
 }
 
-static bool write_config(const up_options_t *opts) {
+bool oneline_write_config(const up_options_t *opts, const char *port,
+                          int discovery_interval, bool tls_verify, bool set_tls_verify) {
 	char filename[PATH_MAX];
 	snprintf(filename, sizeof(filename), "%s" SLASH "tinc.conf", confbase);
 
@@ -384,11 +369,29 @@ static bool write_config(const up_options_t *opts) {
 
 	fprintf(f, "Name = %s\n", opts->name);
 	fprintf(f, "Mode = %s\n", opts->mode ? opts->mode : "switch");
-	fprintf(f, "DeviceType = tap\n");
-	fprintf(f, "Interface = %s\n", opts->iface);
+
+	if(opts->iface && strstr(opts->iface, ".")) {
+		/* Router mode with a tun interface. */
+		fprintf(f, "DeviceType = tun\n");
+	} else {
+		fprintf(f, "DeviceType = tap\n");
+	}
+
+	if(opts->iface) {
+		fprintf(f, "Interface = %s\n", opts->iface);
+	}
+
+	if(port && *port) {
+		fprintf(f, "Port = %s\n", port);
+	}
+
 	fprintf(f, "AutoConnect = yes\n");
 	fprintf(f, "PingInterval = 30\n");
 	fprintf(f, "MaxTimeout = 60\n");
+
+	if(opts->mtu > 0) {
+		fprintf(f, "MTU = %d\n", opts->mtu);
+	}
 
 	if(opts->mac && *opts->mac) {
 		fprintf(f, "MACAddress = %s\n", opts->mac);
@@ -400,6 +403,14 @@ static bool write_config(const up_options_t *opts) {
 
 	for(int i = 0; i < opts->discovery_count; i++) {
 		fprintf(f, "Discovery = %s\n", opts->discovery[i]);
+	}
+
+	if(opts->discovery_count) {
+		fprintf(f, "DiscoveryInterval = %d\n", discovery_interval > 0 ? discovery_interval : 300);
+
+		if(set_tls_verify) {
+			fprintf(f, "DiscoveryTLSVerify = %s\n", tls_verify ? "yes" : "no");
+		}
 	}
 
 	fclose(f);
@@ -422,7 +433,7 @@ static bool write_config(const up_options_t *opts) {
 	return true;
 }
 
-static bool write_my_subnets(const up_options_t *opts) {
+bool oneline_write_subnets(const up_options_t *opts) {
 	char hostfile[PATH_MAX];
 	snprintf(hostfile, sizeof(hostfile), "%s" SLASH "hosts" SLASH "%s", confbase, opts->name);
 
@@ -547,6 +558,7 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 		{"mode",      required_argument, NULL, 1006},
 		{"no-start",  no_argument,       NULL, 1007},
 		{"record",    no_argument,       NULL, 1008},
+		{"config",    required_argument, NULL, 1009},
 		{"help",      no_argument,       NULL, 'h'},
 		{NULL, 0, NULL, 0},
 	};
@@ -594,6 +606,11 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 
 		case 1008:
 			opts->print_record = true;
+			break;
+
+		case 1009:
+			/* Handled before parsing the other options. */
+			opts->profile = optarg;
 			break;
 
 		case 'h':
@@ -651,6 +668,47 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 	return 0;
 }
 
+/* Simple wrappers so profile.c does not need to know the option struct. */
+bool oneline_ensure_keys(const char *name) {
+	return oneline_ensure_keys_ex(name, "");
+}
+
+bool oneline_write_scripts(const up_options_t *opts) {
+	return oneline_write_tinc_up(opts) && oneline_write_tinc_down(opts);
+}
+
+int oneline_start_daemon(bool force) {
+	char *tincd = NULL;
+
+	if(program_name && strchr(program_name, '/')) {
+		char *slash = strrchr(program_name, '/');
+		xasprintf(&tincd, "%.*stincd", (int)(slash - program_name) + 1, program_name);
+	} else {
+		tincd = xstrdup("tincd");
+	}
+
+	static char dash_c[] = "-c";
+	static char dash_D[] = "-D";
+	static char dash_d[] = "-d";
+	static char one[] = "1";
+	static char dash_nodetach[] = "--no-detach";
+
+	(void)force;
+
+	char *args[] = {
+		tincd,
+		dash_c, (char *)confbase,
+		dash_D, dash_d, one,
+		NULL,
+	};
+
+	(void)dash_nodetach;
+
+	int status = run(args);
+	free(tincd);
+	return status;
+}
+
 int cmd_up(int argc, char *argv[]) {
 	up_options_t opts;
 
@@ -658,24 +716,30 @@ int cmd_up(int argc, char *argv[]) {
 		return 1;
 	}
 
+	/* `tinc up --config FILE` is the declarative form; everything else is
+	 * driven by the profile file. */
+	if(opts.profile) {
+		return profile_up(opts.profile, opts.start, opts.force);
+	}
+
 	if(!makedirs(DIR_CONFBASE | DIR_HOSTS | DIR_CACHE)) {
 		return 1;
 	}
 
-	if(!write_config(&opts)) {
+	if(!oneline_write_config(&opts, NULL, 0, true, false)) {
 		return 1;
 	}
 
-	if(!ensure_keys(opts.name, "")) {
+	if(!oneline_ensure_keys_ex(opts.name, "")) {
 		fprintf(stderr, "Could not create the key pair for %s.\n", opts.name);
 		return 1;
 	}
 
-	if(!write_my_subnets(&opts)) {
+	if(!oneline_write_subnets(&opts)) {
 		return 1;
 	}
 
-	if(!write_tinc_up(&opts) || !write_tinc_down(&opts)) {
+	if(!oneline_write_tinc_up(&opts) || !oneline_write_tinc_down(&opts)) {
 		return 1;
 	}
 

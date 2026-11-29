@@ -120,6 +120,7 @@ extern bool send_tcppacket(struct connection_t *c, const struct vpn_packet_t *pa
 extern bool send_sptps_tcppacket(struct connection_t *c, const void *packet, size_t len);
 extern bool send_udp_info(struct node_t *from, struct node_t *to);
 extern bool send_mtu_info(struct node_t *from, struct node_t *to, int mtu);
+extern bool send_reflexive_info(struct node_t *peer, struct node_t *other);
 
 /* Request handlers  */
 

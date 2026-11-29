@@ -103,6 +103,22 @@ typedef struct node_t {
 	struct timeval mtu_info_sent;           /* Last time a MTU_INFO message was sent */
 	struct timeval udp_info_sent;           /* Last time a UDP_INFO message was sent */
 
+	/* Address a peer was actually seen at on our own socket, as opposed to
+	 * the address it advertises for itself.  Behind NAT these differ, and only
+	 * the observed one is usable for hole punching. */
+	sockaddr_t reflexive_address;
+	bool has_reflexive_address;
+	struct timeval reflexive_sent;
+
+	/*
+	 * Set when a bare probe exchange proved that a direct UDP path works.
+	 * graph() clears udp_confirmed on every rebuild, which would throw a
+	 * freshly punched hole away, so the proof is remembered separately and
+	 * re-applied afterwards.
+	 */
+	bool hole_punched;
+	struct timeval hole_punched_time;
+
 	length_t maxrecentlen;                  /* Maximum size of recently received packets */
 
 	length_t mtu;                           /* Maximum size of packets to send to this node */

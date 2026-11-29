@@ -296,6 +296,60 @@ static void periodic_handler(void *data) {
 		do_autoconnect();
 	}
 
+	/*
+	  Keep poking holes for nodes we can only reach through a relay.
+
+	  A single probe is not enough: NAT mappings expire, and the two sides have
+	  to send at roughly the same time for either mapping to let the other
+	  side's traffic in.  Retrying every few seconds -- try_udp_probe() is
+	  rate limited internally -- gives the two ends repeated chances to line up,
+	  and stops as soon as a path is confirmed.
+	*/
+	for splay_each(node_t, n, &node_tree) {
+		if(n == myself || n->status.udp_confirmed || n->connection) {
+			continue;
+		}
+
+		if(n->address.sa.sa_family == AF_INET || n->address.sa.sa_family == AF_INET6) {
+			try_udp_probe(n);
+		} else if(n->hole_punched) {
+			/* Keep refreshing a punched hole even if the advertised address is
+			 * gone, since the confirmed one lives in n->address. */
+			try_udp_probe(n);
+		}
+	}
+
+	/*
+	  Acting as a relay for two nodes that cannot see each other, tell each of
+	  them where the other one was really seen.  Their own ADD_EDGE only
+	  carries the port they think they use, which behind NAT is useless; our
+	  observation is the mapping that actually works.
+	*/
+	for splay_each(node_t, peer, &node_tree) {
+		if(peer == myself || !peer->connection) {
+			continue;
+		}
+
+		for splay_each(node_t, other, &node_tree) {
+			if(other == myself || other == peer || !other->has_reflexive_address) {
+				continue;
+			}
+
+			struct timeval elapsed;
+
+			if(other->reflexive_sent.tv_sec || other->reflexive_sent.tv_usec) {
+				timersub(&now, &other->reflexive_sent, &elapsed);
+
+				if(elapsed.tv_sec < 15) {
+					continue;
+				}
+			}
+
+			send_reflexive_info(peer, other);
+			other->reflexive_sent = now;
+		}
+	}
+
 	timeout_set(data, &(struct timeval) {
 		5, jitter()
 	});

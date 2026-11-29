@@ -77,6 +77,8 @@ static void *lz4_state = NULL;
 #endif // HAVE_LZ4
 
 static void send_udppacket(node_t *, vpn_packet_t *);
+static void send_udp_probe_packet(node_t *n, size_t len);
+static void choose_local_address(const node_t *n, const sockaddr_t **sa, size_t *sock);
 
 unsigned replaywin = 32;
 bool localdiscovery = true;
@@ -164,6 +166,32 @@ static void send_udp_probe_reply(node_t *n, vpn_packet_t *packet, length_t len) 
 	n->status.udp_confirmed = true;
 	send_udppacket(n, packet);
 	n->status.udp_confirmed = udp_confirmed;
+}
+
+/*
+  Remember where a peer was actually seen.
+
+  Behind NAT this is not the address the peer advertises for itself: it is the
+  one its NAT allocated, and it is the only usable candidate for a direct path.
+  A relay records it here so it can hand the correct address to the other side,
+  instead of the local port that ADD_EDGE carries.
+*/
+void update_node_reflexive(node_t *n, const sockaddr_t *sa) {
+	if(!n || n == myself || !sa) {
+		return;
+	}
+
+	if(sa->sa.sa_family != AF_INET && sa->sa.sa_family != AF_INET6) {
+		return;
+	}
+
+	if(n->has_reflexive_address && !sockaddrcmp(&n->reflexive_address, sa)) {
+		return;
+	}
+
+	logger(DEBUG_PROTOCOL, LOG_DEBUG, "Reflexive address of %s is %s", n->name, sockaddr2hostname(sa));
+	n->reflexive_address = *sa;
+	n->has_reflexive_address = true;
 }
 
 static void udp_probe_h(node_t *n, vpn_packet_t *packet, length_t len) {
@@ -747,7 +775,7 @@ static void choose_udp_address(const node_t *n, const sockaddr_t **sa, size_t *s
 	*sock = n->sock;
 
 	/* If the UDP address is confirmed, use it. */
-	if(n->status.udp_confirmed) {
+	if(n->status.udp_confirmed && !n->hole_punched) {
 		return;
 	}
 
@@ -964,7 +992,19 @@ end:
 
 bool send_sptps_data(node_t *to, node_t *from, int type, const void *data, size_t len) {
 	size_t origlen = len - SPTPS_DATAGRAM_OVERHEAD;
-	node_t *relay = (to->via != myself && (type == PKT_PROBE || origlen <= to->via->minmtu)) ? to->via : to->nexthop;
+	/*
+	  Prefer a confirmed direct path over a static relay.
+
+	  `to->via` is the graph's next hop, which stays "through the relay" even
+	  after bare probes punched a working hole; routing by it would keep all
+	  traffic on the relay forever.  If the UDP path to `to` itself is
+	  confirmed, use `to` as the relay, which is what makes the packet travel
+	  directly.
+	*/
+	bool direct_path = to != myself && to->status.udp_confirmed;
+
+	node_t *relay = direct_path ? to
+	                  : ((to->via != myself && (type == PKT_PROBE || origlen <= to->via->minmtu)) ? to->via : to->nexthop);
 	bool direct = from == myself && to == relay;
 	bool relay_supported = (relay->options >> 24) >= 4;
 	bool tcponly = (myself->options | relay->options) & OPTION_TCPONLY;
@@ -1192,6 +1232,111 @@ static void send_udp_probe_packet(node_t *n, size_t len) {
 	logger(DEBUG_TRAFFIC, LOG_INFO, "Sending UDP probe length %lu to %s (%s)", (unsigned long)len, n->name, n->hostname);
 
 	send_udppacket(n, &packet);
+}
+
+/* Send a bare probe to node n, addressed with our own id and n's id. */
+static void send_bare_probe_to(node_t *n, uint8_t type) {
+	uint8_t buf[BARE_PROBE_SIZE];
+	size_t pos = 0;
+
+	buf[pos++] = BARE_PROBE_MAGIC0;
+	buf[pos++] = BARE_PROBE_MAGIC1;
+	buf[pos++] = BARE_PROBE_MAGIC2;
+	buf[pos++] = BARE_PROBE_MAGIC3;
+	buf[pos++] = BARE_PROBE_VERSION;
+	buf[pos++] = type;
+	memcpy(buf + pos, &myself->id, sizeof(node_id_t));
+	pos += sizeof(node_id_t);
+	memcpy(buf + pos, &n->id, sizeof(node_id_t));
+	pos += sizeof(node_id_t);
+	randomize(buf + pos, 8);
+	pos += 8;
+
+	size_t sock = SIZE_MAX;
+
+	for(int i = 0; i < listen_sockets; i++) {
+		if(listen_socket[i].sa.sa.sa_family == n->address.sa.sa_family) {
+			sock = i;
+			break;
+		}
+	}
+
+	if(sock == SIZE_MAX) {
+		logger(DEBUG_CONNECTIONS, LOG_DEBUG, "No socket for address family of %s, not sending bare probe", n->name);
+		return;
+	}
+
+	logger(DEBUG_TRAFFIC, LOG_INFO, "Sending bare %s probe to %s (%s)", type == BARE_PROBE_REPLY ? "reply" : "request", n->name, n->hostname);
+
+	if(sendto(listen_socket[sock].udp.fd, (const char *)buf, pos, 0, &n->address.sa, SALEN(n->address.sa)) < 0 && !sockwouldblock(sockerrno)) {
+		logger(DEBUG_TRAFFIC, LOG_WARNING, "Error sending bare probe to %s (%s): %s", n->name, n->hostname, sockstrerror(sockerrno));
+	}
+}
+
+/*
+  Send one UDP probe to n, regardless of whether we have a data encryption key
+  for it yet.
+
+  try_udp() below bails out in several situations that are irrelevant for a
+  probe: the probe packet carries no payload to encrypt, and tinc's probe
+  handler (udp_probe_h) recognises it by the first byte and answers before any
+  key is consulted.  What a probe does need is an address, so that is the only
+  thing checked here.
+
+  This is what lets two nodes that only share a relay start a direct path:
+  they have no key for each other (no meta connection exists), so the normal
+  try_tx() path would never send anything.
+*/
+void try_udp_probe(node_t *n) {
+	if(!udp_discovery || n == myself) {
+		return;
+	}
+
+	if(n->address.sa.sa_family != AF_INET && n->address.sa.sa_family != AF_INET6) {
+		return;
+	}
+
+	if(n->status.udp_confirmed && !n->hole_punched) {
+		return;
+	}
+
+	struct timeval elapsed;
+	timersub(&now, &n->udp_ping_sent, &elapsed);
+
+	if(elapsed.tv_sec < udp_discovery_interval) {
+		return;
+	}
+
+	gettimeofday(&now, NULL);
+	n->udp_ping_sent = now;
+	n->status.ping_sent = true;
+
+	/*
+	  Pin the destination and the source socket for a probe.
+
+	  choose_udp_address() deliberately rotates both while a path is
+	  unconfirmed, which is reasonable for data traffic but fatal for hole
+	  punching: every probe leaving through a different source port gets a
+	  different NAT mapping, so the address we advertise to the peer is stale
+	  by the time it is used.  Marking the address as confirmed for the
+	  duration of the send makes both sides use one stable mapping.
+	*/
+	bool confirmed = n->status.udp_confirmed;
+	n->status.udp_confirmed = true;
+
+	if(n->status.validkey || n->connection) {
+		logger(DEBUG_TRAFFIC, LOG_INFO, "Sending standalone UDP probe to %s (%s)", n->name, n->hostname);
+		send_udp_probe_packet(n, MIN_PROBE_SIZE);
+	} else {
+		/*
+		  No SPTPS session with this node yet: it is only reachable through a
+		  relay.  The keyed probe cannot be built, so send the bare one, which
+		  the far end answers without needing a key.
+		*/
+		send_bare_probe_to(n, BARE_PROBE_REQUEST);
+	}
+
+	n->status.udp_confirmed = confirmed;
 }
 
 // This function tries to establish a UDP tunnel to a node so that packets can be sent.
@@ -1475,6 +1620,7 @@ static void try_tx_sptps(node_t *n, bool mtu) {
 	   messages anyway, so there's no need for SPTPS at all. */
 
 	if(n->connection && ((myself->options | n->options) & OPTION_TCPONLY)) {
+		logger(DEBUG_ALWAYS, LOG_INFO, "TXS: %s early-return TCPONLY", n->name);
 		return;
 	}
 
@@ -1489,8 +1635,34 @@ static void try_tx_sptps(node_t *n, bool mtu) {
 	/* If we do have a static relay, try everything with that one instead, if it supports relaying. */
 
 	if(via != n) {
+		logger(DEBUG_ALWAYS, LOG_INFO, "TXS: %s via=%s opts=%d fam=%d conf=%d", n->name, via ? via->name : "NULL", via ? (via->options >> 24) : -1, n->address.sa.sa_family, n->status.udp_confirmed);
+
 		if((via->options >> 24) < 4) {
+			logger(DEBUG_ALWAYS, LOG_INFO, "TXS: %s early-return via-opts", n->name);
 			return;
+		}
+
+		/*
+		  Try a direct UDP path before falling back to the relay.
+
+		  Without this, two nodes that only know a common relay (the usual
+		  "A and B both connect to C" topology) never exchange a single UDP
+		  packet with each other: A learns B's reflexive address from C via
+		  UDP_INFO, but nothing ever calls try_udp() for B, so the address is
+		  never probed and all traffic keeps going through C.  Probing here
+		  turns that address into a verified direct path as soon as both NATs
+		  allow it, which is exactly what the relay is for.
+		*/
+		/*
+		  n != n->nexthop would be false exactly when the relay *is* the next
+		  hop, which is the normal case for a node reached through a single
+		  relay -- and that is precisely the situation we want to escape from.
+		  So the only requirements are that we have a usable address and that
+		  the path is not confirmed yet.
+		*/
+		if(udp_discovery && !n->status.udp_confirmed
+		                && (n->address.sa.sa_family == AF_INET || n->address.sa.sa_family == AF_INET6)) {
+			try_udp(n);
 		}
 
 		try_tx(via, mtu);
@@ -1715,6 +1887,82 @@ static node_t *try_harder(const sockaddr_t *from, const vpn_packet_t *pkt) {
 	return match;
 }
 
+/*
+  Handle a bare hole-punching probe.
+
+  Returns true when the packet was one of ours and has been fully dealt with,
+  so the normal (keyed) path must be skipped.
+*/
+static bool handle_bare_probe(vpn_packet_t *pkt, sockaddr_t *addr) {
+	if(pkt->len < BARE_PROBE_SIZE) {
+		return false;
+	}
+
+	const uint8_t *buf = DATA(pkt);
+
+	if(buf[0] != BARE_PROBE_MAGIC0 || buf[1] != BARE_PROBE_MAGIC1
+	                || buf[2] != BARE_PROBE_MAGIC2 || buf[3] != BARE_PROBE_MAGIC3) {
+		return false;
+	}
+
+	if(buf[4] != BARE_PROBE_VERSION) {
+		return false;
+	}
+
+	uint8_t type = buf[5];
+
+	node_id_t sender_id, target_id;
+	memcpy(&sender_id, buf + 6, sizeof(node_id_t));
+	memcpy(&target_id, buf + 6 + sizeof(node_id_t), sizeof(node_id_t));
+
+	node_t *sender = lookup_node_id(&sender_id);
+	node_t *target = lookup_node_id(&target_id);
+
+	/* We only answer probes addressed to us, and only from a node we know. */
+	if(!target || target != myself || !sender || sender == myself) {
+		return true;    /* It is a bare probe, but not one for us. */
+	}
+
+	/*
+	  Record where the sender was really seen: this is the whole point of the
+	  exchange, since the address it advertises for itself is useless behind NAT.
+	*/
+	update_node_reflexive(sender, addr);
+
+	if(type == BARE_PROBE_REQUEST) {
+		/* Answer from the same address we were probed on, so that our own NAT
+		 * mapping is opened towards it as well. */
+		sockaddr_t reply_to = *addr;
+		sockaddr_t saved = sender->address;
+		size_t saved_sock = sender->sock;
+
+		sender->address = reply_to;
+		adapt_socket(&reply_to, &sender->sock);
+		send_bare_probe_to(sender, BARE_PROBE_REPLY);
+		sender->address = saved;
+		sender->sock = saved_sock;
+	} else {
+		/*
+		  A reply proves that a full round trip works from this address, which
+		  is exactly the condition tinc's udp_confirmed represents.
+		*/
+		if(!sender->status.udp_confirmed) {
+			logger(DEBUG_TRAFFIC, LOG_INFO, "Bare probe round trip with %s (%s) succeeded", sender->name, sender->hostname);
+			update_node_udp(sender, addr);
+			sender->status.udp_confirmed = true;
+			sender->udp_ping_rtt = -1;
+			sender->hole_punched = true;
+			sender->hole_punched_time = now;
+		} else {
+			/* Keep the proof fresh while the hole stays open. */
+			sender->hole_punched = true;
+			sender->hole_punched_time = now;
+		}
+	}
+
+	return true;
+}
+
 static void handle_incoming_vpn_packet(listen_socket_t *ls, vpn_packet_t *pkt, sockaddr_t *addr) {
 	char *hostname;
 	node_id_t nullid = {0};
@@ -1722,6 +1970,10 @@ static void handle_incoming_vpn_packet(listen_socket_t *ls, vpn_packet_t *pkt, s
 	bool direct = false;
 
 	sockaddrunmap(addr); /* Some braindead IPv6 implementations do stupid things. */
+
+	if(handle_bare_probe(pkt, addr)) {
+		return;
+	}
 
 	// Try to figure out who sent this packet.
 
@@ -1751,6 +2003,11 @@ static void handle_incoming_vpn_packet(listen_socket_t *ls, vpn_packet_t *pkt, s
 	if(!n) {
 		pkt->offset = 0;
 		n = try_harder(addr, pkt);
+	}
+
+	/* Whoever this turned out to be, remember where it really came from. */
+	if(n) {
+		update_node_reflexive(n, addr);
 	}
 
 skip_harder:

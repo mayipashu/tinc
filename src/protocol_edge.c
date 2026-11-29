@@ -213,6 +213,35 @@ bool add_edge_h(connection_t *c, const char *request) {
 
 	graph();
 
+	/*
+	  Now that the graph is current, give a direct UDP path a chance.
+
+	  In the common "A and B both connect to C" topology the relay tells each
+	  side the reflexive address the other one was seen at: the ADD_EDGE we
+	  just processed carries it in e->address.  Upstream tinc never *uses* that
+	  address until real traffic happens to flow through the relay, so an idle
+	  or mostly idle pair keeps relaying everything through C even when both
+	  NATs would allow a direct path.
+
+	  Note why this cannot simply call try_tx(): a node reached through a relay
+	  has no meta connection, therefore no data key, and try_tx() returns early
+	  when no key is known.  That is a deadlock -- the key needs a direct
+	  connection, and the direct connection needs a probe -- which is exactly
+	  why such pairs never upgrade.  try_udp_probe() sends the probe packet
+	  without consulting any key, so at least one side starts poking holes.
+	*/
+	if(to != myself && !to->status.udp_confirmed
+	                && (e->address.sa.sa_family == AF_INET || e->address.sa.sa_family == AF_INET6)
+	                && sockaddrcmp(&e->address, &to->address)) {
+		/* e->address is where the other end was seen, i.e. the candidate a
+		 * STUN-style probe should try. */
+		update_node_udp(to, &e->address);
+	}
+
+	if(to != myself) {
+		try_udp_probe(to);
+	}
+
 	return true;
 }
 

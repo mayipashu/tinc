@@ -144,6 +144,7 @@ src_tinc = [
   'info.c',
   'invitation.c',
   'oneline.c',
+  'profile.c',
   'top.c',
 ]
 

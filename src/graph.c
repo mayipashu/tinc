@@ -262,7 +262,19 @@ static void check_reachability(void) {
 
 			n->last_req_key = 0;
 
-			n->status.udp_confirmed = false;
+			/*
+			  Do not throw away a hole that bare probes just punched: a direct
+			  UDP path does not stop working because the graph was recomputed.
+			  The proof is kept in hole_punched and re-applied here, and it
+			  expires on its own if nothing refreshes it.
+			*/
+			if(n->hole_punched && now.tv_sec - n->hole_punched_time.tv_sec < 120) {
+				n->status.udp_confirmed = true;
+			} else {
+				n->hole_punched = false;
+				n->status.udp_confirmed = false;
+			}
+
 			n->maxmtu = MTU;
 			n->maxrecentlen = 0;
 			n->minmtu = 0;

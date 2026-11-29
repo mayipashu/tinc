@@ -99,6 +99,10 @@ void free_node(node_t *n) {
 
 	sockaddrfree(&n->address);
 
+	if(n->has_reflexive_address) {
+		sockaddrfree(&n->reflexive_address);
+	}
+
 #ifndef DISABLE_LEGACY
 	cipher_free(n->incipher);
 	digest_free(n->indigest);
