@@ -335,7 +335,12 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 				                || !strncasecmp(line, "Interface", 9) || !strncasecmp(line, "DeviceType", 10)
 				                || !strncasecmp(line, "Discovery", 9) || !strncasecmp(line, "AutoConnect", 11)
 				                || !strncasecmp(line, "InterfaceAddress", 16) || !strncasecmp(line, "Bridge", 6)
-				                || !strncasecmp(line, "RouteSubnets", 12) || !strncasecmp(line, "TCPOnly", 7)) {
+				                || !strncasecmp(line, "RouteSubnets", 12) || !strncasecmp(line, "TCPOnly", 7)
+				                || !strncasecmp(line, "Port", 4) || !strncasecmp(line, "NetworkSecret", 13)
+				                || !strncasecmp(line, "AdvertiseRoutes", 15) || !strncasecmp(line, "AdvertiseInterface", 18)
+				                || !strncasecmp(line, "AdvertiseInterval", 17) || !strncasecmp(line, "PingInterval", 12)
+				                || !strncasecmp(line, "MaxTimeout", 10) || !strncasecmp(line, "MTU", 3)
+				                || !strncasecmp(line, "MACAddress", 10) || !strncasecmp(line, "Address", 7)) {
 					continue;
 				}
 
