@@ -1,47 +1,59 @@
-# tinc 网络配置 —— 每台机器一份，改三处就能组网
+# ============================================================
+#  tinc 单文件配置 —— 完整参考（覆盖所有字段）
+# ============================================================
 #
-#   [node]
-#   Name     本机名字，每台不同（字母、数字、下划线）
-#   Address  本机在 VPN 里的地址
+#  认识对端有两种方式，可以只用一个，也可以混用：
+#    方式一  [peer]      手工写死对端公网 IP:端口（固定公网地址时最简单）
+#    方式二  [discovery] 从 DNS TXT / HTTP(S) 自动拉取（公网地址会变时用）
 #
-#   [network]
-#   Secret   全网络共用，写一样就能互相接入，不需要交换任何公钥
-#
-#   [peer]
-#   至少写一个能连上的节点。它连不上时会通过它认识的节点继续扩散。
-#
-# 启动：
-#   tinc -n mynet up --config /etc/tinc/mynet.toml
-#
-# 停止：
-#   tinc -n mynet down
+#  启动：  tinc -c /etc/tinc/mynet -n mynet up --config 本文件
+#  停止：  tinc -c /etc/tinc/mynet down
 
+# ---------- 本机身份 ----------
 [node]
-# [要改] 本机名字，另一台不能同名
-Name = alice
-# [要改] 本机在 VPN 里的地址
-Address = 10.44.0.1/24
+Name = A                        # 本机名字，全网唯一（字母/数字/_/-）
+Address = 10.9.0.1/24           # 本机在 VPN 里的地址/网段
+Subnet = 1.1.1.1/32             # 额外通告的网段，可写多行
+Subnet = 192.168.1.0/24
+MTU = 1400                      # 可选
 
+# ---------- VPN 网卡 ----------
+[interface]
+Type = tun                      # tun=三层路由 / tap=二层交换
+Name = tinc0                    # 自定义网卡名（不写默认 tinc）
+# MAC = 02:00:00:00:00:01       # 可选，固定网卡 MAC
+# Bridge = br-lan               # 仅 switch 模式用：桥接进 br-lan
+
+# ---------- 网络 ----------
 [network]
-# [要改] 全网络共用这一个密码，两边写一样即可
-Secret = change-me-please
+Mode = router                   # router=三层路由（推荐）/ switch=二层交换
+Port = 65535                    # 监听端口（TCP，或 TCPOnly 去掉后 TCP+UDP）
+# PublicAddress = 203.0.113.10 65535   # 可选：本机公网地址，NAT 后建议填
+Secret = my-vpn-secret-2026     # [要改] 全网络写一样即可组网
+TCPOnly = yes                   # 只走 TCP，一个端口组网；大流量可去掉这行走 UDP
+AdvertiseRoutes = yes           # 自动通告本机接口上的网段
+AdvertiseInterface = br-lan     # 只通告这个接口（留空=除 lo 外全部）
+AdvertiseInterval = 30          # 重扫间隔（秒）
 
-# 监听端口，两台机器的这个端口要能互通
-Port = 655
-
-# switch = 二层桥接（像一根网线），router = 三层路由（需要 VPN 地址段）
-Mode = router
-
-# ---- 通告路由：把本机接口上的网段自动告诉全网 ----
-# 打开后，本机某个接口上有 192.168.50.0/24，另一台就会自动学到这条路由，
-# 不需要在 hosts 文件里手写 Subnet，也不需要同步任何网段清单。
-AdvertiseRoutes = yes
-# [要改] 只通告这个接口。留空则通告除 lo 外的所有接口。
-AdvertiseInterface = eth0
-# 重扫间隔（秒）。接口上地址被删掉的下一轮就会撤回这条路由。
-AdvertiseInterval = 30
+# ---------- 方式一：手工写死对端公网 IP:端口 ----------
+# 可以写多个 [peer] 段，每段一台机器
+[peer]
+Name = B                        # 对端名字
+Address = 203.0.113.20:65535    # 公网 IP:端口
+# 端口有几种等价写法：
+#   Address = 203.0.113.20 65535   （空格分隔）
+#   Address = 203.0.113.20
+#   Port    = 65535
+# Key = <base64>                # 可选：预置对端 Ed25519 公钥
+# Subnet = 10.0.0.2/32          # 可选：手工声明对端通告的网段
 
 [peer]
-# [要改] 对端名字 + 地址:端口。写一个即可，其余节点会自动被发现。
-Name = bob
-Address = 203.0.113.20:655
+Name = C
+Address = 203.0.113.30 65535
+Subnet = 192.168.3.0/24         # 可选：静态声明 C 的网段
+
+# ---------- 方式二：DNS TXT / HTTP(S) 发现对端 ----------
+# [discovery]
+# URL = txt://b.test.com        # 从 DNS TXT 记录取对端公网信息
+# URL = https://vpn.example.com/nodes   # 或从 HTTP(S) 取
+# Interval = 300                # 刷新间隔（秒）

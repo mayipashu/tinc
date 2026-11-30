@@ -84,10 +84,11 @@ static void profile_peer_free(const void *data) {
 static char *profile_value(const char *value) {
 	char *result = xstrdup(value);
 
-	/* Trailing comment: only when the ';' is preceded by whitespace, so that
-	 * base64 keys containing '+' and '/' are never touched. */
+	/* Trailing comment: ';' or '#' only when preceded by whitespace, so that
+	 * base64 keys containing '+' and '/' (or a '#' in a password) are never
+	 * touched. */
 	for(char *p = result; *p; p++) {
-		if(*p == ';' && p > result && (p[-1] == ' ' || p[-1] == '\t')) {
+		if((*p == ';' || *p == '#') && p > result && (p[-1] == ' ' || p[-1] == '\t')) {
 			*p = 0;
 			break;
 		}
