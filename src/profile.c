@@ -58,6 +58,7 @@ void profile_free(profile_t *profile) {
 	free(profile->mode);
 	free(profile->port);
 	free(profile->public_address);
+	free(profile->secret);
 
 	list_empty_list(&profile->urls);
 	list_empty_list(&profile->peers);
@@ -335,6 +336,7 @@ profile_t *profile_load(const char *filename, char **err) {
 				profile->port = v;
 			} else if(!strcasecmp(p, "PublicAddress") || !strcasecmp(p, "Address")) {
 				free(profile->public_address);
+	free(profile->secret);
 				profile->public_address = v;
 			} else if(!strcasecmp(p, "AutoConnect")) {
 				if(!profile_bool(v, &profile->autoconnect)) {
@@ -580,6 +582,7 @@ int profile_up(const char *filename, bool start, bool force) {
 	opts.mode = profile->mode;
 	opts.address = profile->public_address;
 	opts.mtu = profile->mtu;
+	opts.secret = profile->secret;
 	opts.start = start;
 	opts.force = force;
 

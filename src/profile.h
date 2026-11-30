@@ -45,6 +45,7 @@
  *   Mode        = switch
  *   ListenPort  = 655
  *   PublicAddress = vpn.example.com:655
+ *   Secret        = shared password used to authenticate peers
  *
  *   [discovery]
  *   URL         = txt://vpn.example.com
@@ -86,6 +87,7 @@ typedef struct profile_t {
 	char *mode;
 	char *port;
 	char *public_address;
+	char *secret;
 	bool autoconnect;
 	bool set_autoconnect;
 

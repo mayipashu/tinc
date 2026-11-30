@@ -122,8 +122,15 @@ typedef struct vpn_packet_t {
 #define BARE_PROBE_VERSION 1
 #define BARE_PROBE_REQUEST 0
 #define BARE_PROBE_REPLY 1
-/* magic (4) + version (1) + type (1) + sender id (6) + target id (6) + nonce (8) */
-#define BARE_PROBE_SIZE (4 + 1 + 1 + sizeof(node_id_t) * 2 + 8)
+/*
+ * magic (4) + version (1) + type (1) + sender id (6) + target id (6) + nonce (8)
+ * + HMAC tag (16).  The tag is keyed with NetworkSecret, so a bare probe is
+ * only accepted from a node that knows the network password -- the same model
+ * EasyTier uses for its network_secret.
+ */
+#define BARE_PROBE_TAG_SIZE 16
+#define BARE_PROBE_SIZE (4 + 1 + 1 + sizeof(node_id_t) * 2 + 8 + BARE_PROBE_TAG_SIZE)
+#define BARE_PROBE_HEADER_SIZE (BARE_PROBE_SIZE - BARE_PROBE_TAG_SIZE)
 
 /* Packet types when using SPTPS */
 
@@ -162,6 +169,13 @@ extern unsigned replaywin;
 extern bool localdiscovery;
 
 extern bool udp_discovery;
+
+/*
+ * Shared network password, the rough equivalent of EasyTier's network_secret.
+ * When set, bare hole-punching probes are authenticated with it so that only
+ * nodes that know the secret can punch holes into the network.
+ */
+extern char *network_secret;
 extern int udp_discovery_keepalive_interval;
 extern int udp_discovery_interval;
 extern int udp_discovery_timeout;

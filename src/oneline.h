@@ -42,6 +42,7 @@ typedef struct up_options_t {
 	bool force;
 	bool print_record;
 	const char *profile;            /* --config FILE */
+	const char *secret;             /* --secret PASS, shared network password */
 } up_options_t;
 
 /* Steps, exposed so profile.c can reuse them. */

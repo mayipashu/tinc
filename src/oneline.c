@@ -385,6 +385,10 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 		fprintf(f, "Port = %s\n", port);
 	}
 
+	if(opts->secret && *opts->secret) {
+		fprintf(f, "NetworkSecret = %s\n", opts->secret);
+	}
+
 	fprintf(f, "AutoConnect = yes\n");
 	fprintf(f, "PingInterval = 30\n");
 	fprintf(f, "MaxTimeout = 60\n");
@@ -530,6 +534,7 @@ static void usage_up(void) {
 	        "      --address ADDR     Our externally reachable address, published\n"
 	        "      --mode MODE        switch (default), hub or router\n"
 	        "      --no-start         Only write the configuration, do not start tincd\n"
+	        "      --secret PASS      Shared network password (NetworkSecret)\n"
 	        "      --record           Print our discovery record and exit\n"
 	        "\n"
 	        "DISCOVERY-URL is one of:\n"
@@ -559,6 +564,7 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 		{"no-start",  no_argument,       NULL, 1007},
 		{"record",    no_argument,       NULL, 1008},
 		{"config",    required_argument, NULL, 1009},
+		{"secret",    required_argument, NULL, 1010},
 		{"help",      no_argument,       NULL, 'h'},
 		{NULL, 0, NULL, 0},
 	};
@@ -611,6 +617,10 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 		case 1009:
 			/* Handled before parsing the other options. */
 			opts->profile = optarg;
+			break;
+
+		case 1010:
+			opts->secret = optarg;
 			break;
 
 		case 'h':

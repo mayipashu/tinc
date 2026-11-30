@@ -1717,6 +1717,7 @@ const var_t variables[] = {
 	{"MaxOutputBufferSize", VAR_SERVER | VAR_SAFE},
 	{"MaxTimeout", VAR_SERVER | VAR_SAFE},
 	{"Mode", VAR_SERVER | VAR_SAFE},
+	{"NetworkSecret", VAR_SERVER},
 	{"Name", VAR_SERVER},
 	{"PingInterval", VAR_SERVER | VAR_SAFE},
 	{"PingTimeout", VAR_SERVER | VAR_SAFE},

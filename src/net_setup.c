@@ -421,6 +421,19 @@ bool setup_myself_reloadable(void) {
 
 	get_config_bool(lookup_config(&config_tree, "DiscoveryTLSVerify"), &http_verify_peer);
 
+	/* Shared network password, used to authenticate bare hole-punching probes. */
+	char *secret = NULL;
+
+	if(get_config_string(lookup_config(&config_tree, "NetworkSecret"), &secret) && secret) {
+		free(network_secret);
+		network_secret = secret;
+
+		if(!*network_secret) {
+			free(network_secret);
+			network_secret = NULL;
+		}
+	}
+
 	for(config_t *cfg = lookup_config(&config_tree, "Discovery"); cfg; cfg = lookup_config_next(&config_tree, cfg)) {
 		char *url = NULL;
 		char *err = NULL;

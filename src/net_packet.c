@@ -55,6 +55,7 @@
 #include "route.h"
 #include "utils.h"
 #include "xalloc.h"
+#include "ed25519/sha512.h"
 
 /* The minimum size of a probe is 14 bytes, but since we normally use CBC mode
    encryption, we can add a few extra random bytes without increasing the
@@ -1235,6 +1236,53 @@ static void send_udp_probe_packet(node_t *n, size_t len) {
 }
 
 /* Send a bare probe to node n, addressed with our own id and n's id. */
+char *network_secret = NULL;
+
+/*
+  Derive the probe authentication key from the network password.
+
+  The sender and target ids are mixed in so that a tag captured on the wire is
+  only valid for the pair (and direction) it was produced for, which stops a
+  relay or an observer from replaying someone else's probe.
+*/
+static void bare_probe_key(const node_id_t *sender, const node_id_t *target, uint8_t *key) {
+	sha512_context ctx;
+	sha512_init(&ctx);
+
+	static const char label[] = "tinc bare probe";
+	sha512_update(&ctx, label, sizeof(label) - 1);
+	sha512_update(&ctx, network_secret, strlen(network_secret));
+	sha512_update(&ctx, sender, sizeof(*sender));
+	sha512_update(&ctx, target, sizeof(*target));
+
+	uint8_t full[64];
+	sha512_final(&ctx, full);
+	memcpy(key, full, 32);
+	memzero(full, sizeof(full));
+}
+
+static void bare_probe_tag(const uint8_t *data, size_t len, uint8_t type,
+                           const node_id_t *sender, const node_id_t *target, uint8_t *tag) {
+	uint8_t key[32];
+	bare_probe_key(sender, target, key);
+
+	sha512_context ctx;
+	sha512_init(&ctx);
+
+	/* The tag must cover the packet type as well, so a reply tag cannot be
+	 * replayed as a request. */
+	uint8_t t = type;
+	sha512_update(&ctx, key, sizeof(key));
+	sha512_update(&ctx, &t, 1);
+	sha512_update(&ctx, data, len);
+
+	uint8_t full[64];
+	sha512_final(&ctx, full);
+	memcpy(tag, full, BARE_PROBE_TAG_SIZE);
+	memzero(full, sizeof(full));
+	memzero(key, sizeof(key));
+}
+
 static void send_bare_probe_to(node_t *n, uint8_t type) {
 	uint8_t buf[BARE_PROBE_SIZE];
 	size_t pos = 0;
@@ -1251,6 +1299,15 @@ static void send_bare_probe_to(node_t *n, uint8_t type) {
 	pos += sizeof(node_id_t);
 	randomize(buf + pos, 8);
 	pos += 8;
+
+	if(!network_secret || !*network_secret) {
+		/* No password means unauthenticated probes, the historical behaviour. */
+		memset(buf + pos, 0, BARE_PROBE_TAG_SIZE);
+	} else {
+		bare_probe_tag(buf, pos, type, &myself->id, &n->id, buf + pos);
+	}
+
+	pos += BARE_PROBE_TAG_SIZE;
 
 	size_t sock = SIZE_MAX;
 
@@ -1915,11 +1972,37 @@ static bool handle_bare_probe(vpn_packet_t *pkt, sockaddr_t *addr) {
 	memcpy(&sender_id, buf + 6, sizeof(node_id_t));
 	memcpy(&target_id, buf + 6 + sizeof(node_id_t), sizeof(node_id_t));
 
+	/*
+	  Authenticate the probe before doing anything with it.
+
+	  With NetworkSecret set, only nodes that share the password can punch
+	  holes or make us answer, which keeps an unauthenticated datagram from
+	  being usable to scan or to reflect traffic.  Without a secret we keep the
+	  old behaviour of accepting any probe.
+	*/
+	if(network_secret && *network_secret) {
+		uint8_t expected[BARE_PROBE_TAG_SIZE];
+		bare_probe_tag(buf, BARE_PROBE_HEADER_SIZE, type, &sender_id, &myself->id, expected);
+
+		if(!mem_eq(expected, buf + BARE_PROBE_HEADER_SIZE, BARE_PROBE_TAG_SIZE)) {
+			logger(DEBUG_CONNECTIONS, LOG_DEBUG, "Ignoring bare probe with a bad NetworkSecret tag");
+			return true;
+		}
+	} else if(!mem_eq((const uint8_t[BARE_PROBE_TAG_SIZE]) {0}, buf + BARE_PROBE_HEADER_SIZE, BARE_PROBE_TAG_SIZE)) {
+		/* Sender is configured with a secret we do not have. */
+		logger(DEBUG_CONNECTIONS, LOG_DEBUG, "Ignoring authenticated bare probe, no NetworkSecret configured");
+		return true;
+	}
+
 	node_t *sender = lookup_node_id(&sender_id);
 	node_t *target = lookup_node_id(&target_id);
 
 	/* We only answer probes addressed to us, and only from a node we know. */
 	if(!target || target != myself || !sender || sender == myself) {
+		logger(DEBUG_CONNECTIONS, LOG_DEBUG,
+		       "Bare probe from unknown sender=%s target=%s me=%s",
+		       sender ? sender->name : "?", target ? target->name : "?",
+		       myself ? myself->name : "?");
 		return true;    /* It is a bare probe, but not one for us. */
 	}
 
