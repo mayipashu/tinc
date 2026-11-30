@@ -103,9 +103,13 @@ mac = s:taboption("advanced", Value, "mac", "MAC 地址",
 mac.placeholder = "02:00:00:00:00:01"
 mac.datatype = "macaddr"
 
+bridge_enable = s:taboption("advanced", Flag, "bridge_enabled", "桥接到局域网",
+	"开启后把 VPN 网卡桥接进指定的局域网接口，让 VPN 与局域网处于同一二层网络。<br>仅需要二层互通的场景才开启，一般保持关闭。")
+bridge_enable.default = "0"
+
 bridge = s:taboption("advanced", Value, "bridge", "桥接接口",
-	"交换模式下，把 VPN 网卡桥接进这个接口（如 br-lan），与局域网同二层。<br>仅交换模式需要，路由模式无需填写。")
+	"要桥接进的局域网接口名（如 br-lan）。")
 bridge.placeholder = "br-lan"
-bridge:depends("mode", "switch")
+bridge:depends("bridge_enabled", "1")
 
 return m
