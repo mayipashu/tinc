@@ -48,6 +48,7 @@ typedef struct up_options_t {
 	const char *advertise_interface;/* comma separated interface filter */
 	int advertise_interval;         /* rescan period, 0 for the default */
 	bool tcponly;                   /* carry data over the meta (TCP) link */
+	bool route_subnets;             /* install kernel routes for learned subnets */
 } up_options_t;
 
 /* Steps, exposed so profile.c can reuse them. */

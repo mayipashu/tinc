@@ -77,6 +77,11 @@ subnets = s:taboption("general", DynamicList, "subnets", "额外通告的网段"
 subnets.placeholder = "1.1.1.1/32"
 subnets.datatype = "string"
 
+route_subnets = s:taboption("general", Flag, "route_subnets", "静态路由",
+	"交换模式下，学到对端通告的网段后，自动用静态路由装进内核路由表（ip route）。<br>路由器模式默认已开启；交换模式默认关闭，需要时勾选。")
+route_subnets.default = "0"
+route_subnets:depends("mode", "switch")
+
 peers = s:taboption("general", DynamicList, "peers", "对端节点",
 	"手工指定对端，每行一个，格式：节点名:地址:端口<br>例如：node-b:203.0.113.20:65535")
 peers.placeholder = "node-b:203.0.113.20:65535"

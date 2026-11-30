@@ -39,6 +39,7 @@ generate_config() {
 		echo "Port = $(uci -q get luci_tinc.main.port || echo 65535)"
 		uci -q get luci_tinc.main.secret | grep -q . && echo "Secret = $(uci -q get luci_tinc.main.secret)"
 		[ "$(uci -q get luci_tinc.main.tcponly)" = "1" ] && echo "TCPOnly = yes"
+		[ "$(uci -q get luci_tinc.main.route_subnets)" = "1" ] && echo "RouteSubnets = yes"
 
 		if [ "$(uci -q get luci_tinc.main.advertise_routes)" = "1" ]; then
 			echo "AdvertiseRoutes = yes"

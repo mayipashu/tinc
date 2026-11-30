@@ -97,6 +97,8 @@ typedef struct profile_t {
 	bool set_autoconnect;
 	bool tcponly;
 	bool set_tcponly;
+	bool route_subnets;
+	bool set_route_subnets;
 
 	/* [discovery] */
 	list_t urls;

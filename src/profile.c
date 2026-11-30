@@ -418,6 +418,21 @@ profile_t *profile_load(const char *filename, char **err) {
 				if(ok) {
 					free(v);
 				}
+			} else if(!strcasecmp(p, "RouteSubnets")) {
+				if(!profile_bool(v, &profile->route_subnets)) {
+					if(err) {
+						xasprintf(err, "%s:%d: RouteSubnets must be yes or no", filename, lineno);
+					}
+
+					free(v);
+					ok = false;
+				}
+
+				profile->set_route_subnets = true;
+
+				if(ok) {
+					free(v);
+				}
 			} else {
 				known = false;
 			}
@@ -653,6 +668,7 @@ int profile_up(const char *filename, bool start, bool force) {
 	opts.advertise_interface = profile->advertise_interface;
 	opts.advertise_interval = profile->advertise_interval;
 	opts.tcponly = profile->tcponly;
+	opts.route_subnets = profile->route_subnets;
 	opts.start = start;
 	opts.force = force;
 

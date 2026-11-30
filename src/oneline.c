@@ -429,7 +429,10 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 		fprintf(f, "Bridge = %s\n", opts->bridge);
 	}
 
-	if(!opts->mode || strcmp(opts->mode, "switch")) {
+	/* RouteSubnets installs kernel routes for learned subnets.  It is on by
+	 * default in router mode; in switch mode it is off unless explicitly
+	 * requested via `RouteSubnets = yes` in the single-file config. */
+	if(opts->route_subnets || (!opts->mode || strcmp(opts->mode, "switch"))) {
 		fprintf(f, "RouteSubnets = yes\n");
 	}
 
