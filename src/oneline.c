@@ -429,7 +429,7 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 		fprintf(f, "Bridge = %s\n", opts->bridge);
 	}
 
-	if(!opts->mode || strcmp(opts->mode, "switch")) {
+	if(!opts->mode || strcmp(opts->mode, "hub")) {
 		fprintf(f, "RouteSubnets = yes\n");
 	}
 

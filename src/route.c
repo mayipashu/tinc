@@ -1022,6 +1022,57 @@ static void route_arp(node_t *source, vpn_packet_t *packet) {
 	send_packet(source, packet);
 }
 
+/* Proxy-ARP for switch (L2) mode.  In switch mode ARP requests are broadcast
+   as ordinary Ethernet frames and reach every node, but the kernel on the
+   owner only answers when the address is actually assigned to an interface.
+   A subnet a node merely *advertises* (a segment behind it) would never get a
+   reply, so a peer that installed the advertised route could not resolve the
+   address.  Answer on the owner's behalf using the same subnet lookup that
+   route_arp() uses in router mode. */
+static bool route_arp_switch(node_t *source, vpn_packet_t *packet) {
+	struct ether_arp arp;
+	subnet_t *subnet;
+	struct in_addr addr;
+
+	if(!checklength(source, packet, ether_size + arp_size)) {
+		return false;
+	}
+
+	memcpy(&arp, DATA(packet) + ether_size, arp_size);
+
+	/* Only proxy-answer IPv4 ARP requests; anything else falls through to
+	 * the normal switch (MAC learning) path. */
+	if(ntohs(arp.arp_hrd) != ARPHRD_ETHER || ntohs(arp.arp_pro) != ETH_P_IP ||
+	                arp.arp_hln != ETH_ALEN || arp.arp_pln != sizeof(addr) || ntohs(arp.arp_op) != ARPOP_REQUEST) {
+		return false;
+	}
+
+	subnet = lookup_subnet_ipv4((ipv4_t *) &arp.arp_tpa);
+
+	if(!subnet || subnet->owner != myself) {
+		return false;
+	}
+
+	/* Swap protocol addresses: the reply answers the requester. */
+	memcpy(&addr, arp.arp_tpa, sizeof(addr));
+	memcpy(arp.arp_tpa, arp.arp_spa, sizeof(addr));
+	memcpy(arp.arp_spa, &addr, sizeof(addr));
+
+	/* Swap hardware addresses; our own MAC answers the request. */
+	memcpy(arp.arp_tha, arp.arp_sha, ETH_ALEN);
+	memcpy(arp.arp_sha, mymac.x, ETH_ALEN);
+	arp.arp_op = htons(ARPOP_REPLY);
+
+	memcpy(DATA(packet) + ether_size, &arp, arp_size);
+
+	/* Rewrite the Ethernet header so the reply goes back to the requester. */
+	memcpy(DATA(packet), DATA(packet) + ETH_ALEN, ETH_ALEN);
+	memcpy(DATA(packet) + ETH_ALEN, mymac.x, ETH_ALEN);
+
+	send_packet(source, packet);
+	return true;
+}
+
 static void route_mac(node_t *source, vpn_packet_t *packet) {
 	subnet_t *subnet;
 	mac_t dest;
@@ -1166,6 +1217,11 @@ void route(node_t *source, vpn_packet_t *packet) {
 		break;
 
 	case RMODE_SWITCH:
+		if(type == ETH_P_ARP && route_arp_switch(source, packet)) {
+			/* Already answered by proxy-ARP; do not broadcast it. */
+			break;
+		}
+
 		route_mac(source, packet);
 		break;
 
