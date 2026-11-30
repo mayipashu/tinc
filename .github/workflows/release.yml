@@ -111,10 +111,14 @@ jobs:
           cpu_family = '${{ matrix.cpu_family }}'
           cpu = '${{ matrix.cpu }}'
           endian = 'little'
-
-          [built-in options]
-          c_link_args = [${{ matrix.atomic == 'yes' && "'-latomic'" || '' }}]
           EOF
+
+          if [ "${{ matrix.atomic }}" = "yes" ]; then
+            cat >> /tmp/cross.txt <<'EOF'
+          [built-in options]
+          c_link_args = ['-latomic']
+          EOF
+          fi
 
           export PATH="$TC_DIR/bin:$PATH"
           export PKG_CONFIG_LIBDIR="$SYSROOT/lib/pkgconfig"
