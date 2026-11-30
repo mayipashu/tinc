@@ -825,6 +825,7 @@ static void apply_interface_config(void) {
 		return;
 	}
 
+#ifndef HAVE_WINDOWS
 	/* An address can be put on a down interface, a route cannot. */
 	{
 		const char *up_argv[] = {"ip", "link", "set", "dev", iface, "up", NULL};
@@ -851,6 +852,7 @@ static void apply_interface_config(void) {
 			run_program(argv);
 		}
 	}
+#endif
 }
 
 /*

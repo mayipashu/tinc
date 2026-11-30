@@ -162,9 +162,68 @@ jobs:
             tinc-${{ matrix.name }}.tar.gz
             tinc-${{ matrix.name }}.sha256
 
+  build-windows:
+    name: windows-x86_64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          update: false
+          msystem: MINGW64
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-meson
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-openssl
+            pkg-config
+            make
+
+      - name: Configure tinc
+        run: |
+          meson setup build \
+            -Dcrypto=openssl \
+            -Dcurses=disabled \
+            -Dreadline=disabled \
+            -Dzlib=disabled \
+            -Dlzo=disabled \
+            -Dlz4=disabled \
+            -Ddocs=disabled \
+            -Dtests=disabled \
+            -Dsystemd=disabled \
+            -Dminiupnpc=disabled \
+            -Dtunemu=disabled \
+            -Dhardening=false \
+            -Dbuildtype=release
+
+      - name: Build
+        run: ninja -C build
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp build/src/tinc.exe build/src/tincd.exe dist/
+          file dist/tinc.exe dist/tincd.exe || true
+          sha256sum dist/tinc.exe dist/tincd.exe | tee tinc-windows-x86_64.sha256
+          tar -C dist -czf "tinc-windows-x86_64.tar.gz" tinc.exe tincd.exe
+          sha256sum "tinc-windows-x86_64.tar.gz" | tee "tinc-windows-x86_64.tar.gz.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinc-windows-x86_64
+          path: |
+            tinc-windows-x86_64.tar.gz
+            tinc-windows-x86_64.tar.gz.sha256
+
   release:
     name: Publish release
-    needs: build
+    needs: [build, build-windows]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:

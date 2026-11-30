@@ -321,6 +321,12 @@ bool mem_eq(const void *s1, const void *s2, size_t n) {
   handful of shell scripts to maintain.
 */
 int run_program(const char *const argv[]) {
+#ifdef HAVE_WINDOWS
+	/* Windows has no fork(); the interface plumbing that calls this is
+	 * compiled out there anyway. */
+	(void)argv;
+	return -1;
+#else
 	pid_t pid = fork();
 
 	if(pid < 0) {
@@ -343,4 +349,5 @@ int run_program(const char *const argv[]) {
 	}
 
 	return WEXITSTATUS(status);
+#endif
 }

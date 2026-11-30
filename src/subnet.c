@@ -340,6 +340,11 @@ static void route_subnet(const char *netstr, subnet_type_t type, bool up) {
 		return;
 	}
 
+#ifdef HAVE_WINDOWS
+	/* Windows route management uses a different mechanism; nothing to do here. */
+	(void)netstr;
+	(void)up;
+#else
 	const char *argv[8];
 	int n = 0;
 	argv[n++] = "ip";
@@ -358,6 +363,7 @@ static void route_subnet(const char *netstr, subnet_type_t type, bool up) {
 	if(run_program(argv) != 0 && up) {
 		logger(DEBUG_ALWAYS, LOG_WARNING, "Could not add a route for %s through %s", netstr, iface);
 	}
+#endif
 }
 
 void subnet_update(node_t *owner, subnet_t *subnet, bool up) {
