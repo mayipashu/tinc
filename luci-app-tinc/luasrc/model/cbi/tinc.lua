@@ -77,11 +77,6 @@ subnets = s:taboption("general", DynamicList, "subnets", "额外通告的网段"
 subnets.placeholder = "1.1.1.1/32"
 subnets.datatype = "string"
 
-route_subnets = s:taboption("general", Flag, "route_subnets", "静态路由",
-	"交换模式下，学到对端通告的网段后，自动用静态路由装进内核路由表（ip route）。<br>路由器模式默认已开启；交换模式默认关闭，需要时勾选。")
-route_subnets.default = "0"
-route_subnets:depends("mode", "switch")
-
 peers = s:taboption("general", DynamicList, "peers", "对端节点",
 	"手工指定对端，每行一个，格式：节点名:地址:端口<br>例如：node-b:203.0.113.20:65535")
 peers.placeholder = "node-b:203.0.113.20:65535"
@@ -116,5 +111,10 @@ bridge = s:taboption("advanced", Value, "bridge", "桥接接口",
 	"要桥接进的局域网接口名（如 br-lan）。")
 bridge.placeholder = "br-lan"
 bridge:depends("bridge_enabled", "1")
+
+routes = s:taboption("advanced", DynamicList, "routes", "静态路由",
+	"手动配置静态路由，每行一个，格式：网段:下一跳<br>例如：192.168.2.0/24:10.9.0.2<br>启动后自动用 ip route 装进内核路由表，用于访问对端背后的网段。")
+routes.placeholder = "192.168.2.0/24:10.9.0.2"
+routes.datatype = "string"
 
 return m

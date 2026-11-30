@@ -39,7 +39,6 @@ generate_config() {
 		echo "Port = $(uci -q get luci_tinc.main.port || echo 65535)"
 		uci -q get luci_tinc.main.secret | grep -q . && echo "Secret = $(uci -q get luci_tinc.main.secret)"
 		[ "$(uci -q get luci_tinc.main.tcponly)" = "1" ] && echo "TCPOnly = yes"
-		[ "$(uci -q get luci_tinc.main.route_subnets)" = "1" ] && echo "RouteSubnets = yes"
 
 		if [ "$(uci -q get luci_tinc.main.advertise_routes)" = "1" ]; then
 			echo "AdvertiseRoutes = yes"
@@ -88,6 +87,22 @@ generate_config() {
 	} > "$conf"
 }
 
+# 安装手动静态路由（网段:下一跳），需在 VPN 接口 up 后执行
+install_routes() {
+	local iface
+	iface=$(uci -q get luci_tinc.main.iface || echo "tinc")
+
+	for r in $(uci -q get luci_tinc.main.routes); do
+		[ -n "$r" ] || continue
+		local cidr gw
+		cidr=${r%%:*}
+		gw=${r#*:}
+		if [ -n "$cidr" ] && [ -n "$gw" ] && [ "$cidr" != "$r" ]; then
+			ip route add "$cidr" via "$gw" dev "$iface" 2>/dev/null
+		fi
+	done
+}
+
 start_service() {
 	read_uci
 
@@ -115,6 +130,9 @@ start_service() {
 	procd_set_param respawn
 	procd_set_param file "$CONFDIR/tinc.conf"
 	procd_close_instance
+
+	# 后台延时等待 VPN 接口 up 后安装静态路由
+	( sleep 3; install_routes ) &
 }
 
 stop_service() {
