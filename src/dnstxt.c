@@ -199,8 +199,13 @@ static int dns_connect(const sockaddr_t *sa, int type, bool *inprogress) {
 	fcntl(fd, F_SETFD, FD_CLOEXEC);
 #endif
 
+#ifndef HAVE_WINDOWS
 	int flags = fcntl(fd, F_GETFL, 0);
 	fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+#else
+	u_long nonblock = 1;
+	ioctlsocket(fd, FIONBIO, &nonblock);
+#endif
 
 	if(!connect(fd, &sa->sa, SALEN(sa->sa))) {
 		*inprogress = false;

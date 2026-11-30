@@ -44,6 +44,25 @@
 #define HTTP_TIMEOUT_MS 8000
 #define HTTP_MAX_HEADER 16384
 
+#ifndef HAVE_STRCASESTR
+/* Not in MinGW's string.h; a small case-insensitive strstr replacement. */
+static char *strcasestr(const char *haystack, const char *needle) {
+	size_t nlen = strlen(needle);
+
+	if(!nlen) {
+		return (char *)haystack;
+	}
+
+	for(; *haystack; haystack++) {
+		if(!strncasecmp(haystack, needle, nlen)) {
+			return (char *)haystack;
+		}
+	}
+
+	return NULL;
+}
+#endif
+
 bool http_verify_peer = true;
 
 void http_response_free(http_response_t *response) {
@@ -255,8 +274,13 @@ static int http_connect(const http_url_t *url) {
 		fcntl(fd, F_SETFD, FD_CLOEXEC);
 #endif
 
+#ifndef HAVE_WINDOWS
 		int flags = fcntl(fd, F_GETFL, 0);
 		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+#else
+		u_long nonblock = 1;
+		ioctlsocket(fd, FIONBIO, &nonblock);
+#endif
 
 		if(!connect(fd, aip->ai_addr, aip->ai_addrlen)) {
 			break;

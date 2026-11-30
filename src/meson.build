@@ -91,6 +91,7 @@ check_functions = [
   'memset_s',
   'mlockall',
   'putenv',
+  'strcasestr',
   'strsignal',
   'unsetenv',
 ]
