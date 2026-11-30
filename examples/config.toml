@@ -1,0 +1,47 @@
+# tinc 网络配置 —— 每台机器一份，改三处就能组网
+#
+#   [node]
+#   Name     本机名字，每台不同（字母、数字、下划线）
+#   Address  本机在 VPN 里的地址
+#
+#   [network]
+#   Secret   全网络共用，写一样就能互相接入，不需要交换任何公钥
+#
+#   [peer]
+#   至少写一个能连上的节点。它连不上时会通过它认识的节点继续扩散。
+#
+# 启动：
+#   tinc -n mynet up --config /etc/tinc/mynet.toml
+#
+# 停止：
+#   tinc -n mynet down
+
+[node]
+# [要改] 本机名字，另一台不能同名
+Name = alice
+# [要改] 本机在 VPN 里的地址
+Address = 10.44.0.1/24
+
+[network]
+# [要改] 全网络共用这一个密码，两边写一样即可
+Secret = change-me-please
+
+# 监听端口，两台机器的这个端口要能互通
+Port = 655
+
+# switch = 二层桥接（像一根网线），router = 三层路由（需要 VPN 地址段）
+Mode = router
+
+# ---- 通告路由：把本机接口上的网段自动告诉全网 ----
+# 打开后，本机某个接口上有 192.168.50.0/24，另一台就会自动学到这条路由，
+# 不需要在 hosts 文件里手写 Subnet，也不需要同步任何网段清单。
+AdvertiseRoutes = yes
+# [要改] 只通告这个接口。留空则通告除 lo 外的所有接口。
+AdvertiseInterface = eth0
+# 重扫间隔（秒）。接口上地址被删掉的下一轮就会撤回这条路由。
+AdvertiseInterval = 30
+
+[peer]
+# [要改] 对端名字 + 地址:端口。写一个即可，其余节点会自动被发现。
+Name = bob
+Address = 203.0.113.20:655

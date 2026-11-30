@@ -1,0 +1,177 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            arch: x86_64
+            toolchain: x86_64-linux-musl-cross
+            gcc_prefix: x86_64-linux-musl-
+            cpu_family: x86_64
+            cpu: x86_64
+            openssl_target: linux-x86_64
+            atomic: 'no'
+
+          - name: linux-aarch64
+            arch: arm64
+            toolchain: aarch64-linux-musl-cross
+            gcc_prefix: aarch64-linux-musl-
+            cpu_family: aarch64
+            cpu: aarch64
+            openssl_target: linux-aarch64
+            atomic: 'no'
+
+          - name: linux-armv7l
+            arch: armv7
+            toolchain: armv7l-linux-musleabihf-cross
+            gcc_prefix: armv7l-linux-musleabihf-
+            cpu_family: arm
+            cpu: armv7l
+            openssl_target: linux-generic32
+            atomic: 'yes'
+
+          - name: linux-mipsel
+            arch: mipsel
+            toolchain: mipsel-linux-musl-cross
+            gcc_prefix: mipsel-linux-musl-
+            cpu_family: mips
+            cpu: mipsel
+            openssl_target: linux-generic32
+            atomic: 'yes'
+
+          - name: linux-mips64el
+            arch: mips64el
+            toolchain: mips64el-linux-musl-cross
+            gcc_prefix: mips64el-linux-musl-
+            cpu_family: mips64
+            cpu: mips64el
+            openssl_target: linux-generic64
+            atomic: 'yes'
+
+    env:
+      TC_DIR: /opt/${{ matrix.toolchain }}
+      SYSROOT: /opt/sysroot
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build pkg-config python3 tar gzip curl ca-certificates
+
+      - name: Download musl cross toolchain
+        run: |
+          curl -fL --retry 3 -o /tmp/tc.tgz \
+            "https://musl.cc/${{ matrix.toolchain }}.tgz"
+          sudo mkdir -p /opt
+          sudo tar -C /opt -xzf /tmp/tc.tgz
+          "$TC_DIR/bin/${{ matrix.gcc_prefix }}gcc" --version
+
+      - name: Build static OpenSSL
+        run: |
+          curl -fL --retry 3 -o /tmp/openssl.tar.gz \
+            "https://github.com/openssl/openssl/releases/download/openssl-3.0.15/openssl-3.0.15.tar.gz"
+          tar -C /tmp -xzf /tmp/openssl.tar.gz
+          cd /tmp/openssl-3.0.15
+          ./Configure "${{ matrix.openssl_target }}" \
+            no-shared no-dso no-tests no-apps no-docs no-asm no-engine \
+            --prefix="$SYSROOT" --openssldir="$SYSROOT/ssl" \
+            --cross-compile-prefix="$TC_DIR/bin/${{ matrix.gcc_prefix }}"
+          make -j"$(nproc)" build_sw
+          sudo make install_sw
+          ls -la "$SYSROOT/lib/pkgconfig"
+
+      - name: Configure tinc (cross)
+        run: |
+          cat > /tmp/cross.txt <<EOF
+          [binaries]
+          c = '$TC_DIR/bin/${{ matrix.gcc_prefix }}gcc'
+          ar = '$TC_DIR/bin/${{ matrix.gcc_prefix }}ar'
+          strip = '$TC_DIR/bin/${{ matrix.gcc_prefix }}strip'
+          pkgconfig = 'pkg-config'
+
+          [host_machine]
+          system = 'linux'
+          cpu_family = '${{ matrix.cpu_family }}'
+          cpu = '${{ matrix.cpu }}'
+          endian = 'little'
+
+          [built-in options]
+          c_link_args = [${{ matrix.atomic == 'yes' && "'-latomic'" || '' }}]
+          EOF
+
+          export PATH="$TC_DIR/bin:$PATH"
+          export PKG_CONFIG_LIBDIR="$SYSROOT/lib/pkgconfig"
+          export PKG_CONFIG_PATH="$SYSROOT/lib/pkgconfig"
+
+          meson setup build --cross-file /tmp/cross.txt \
+            -Dcrypto=openssl \
+            -Dcurses=disabled \
+            -Dreadline=disabled \
+            -Dzlib=disabled \
+            -Dlzo=disabled \
+            -Dlz4=disabled \
+            -Ddocs=disabled \
+            -Dtests=disabled \
+            -Dsystemd=disabled \
+            -Dminiupnpc=disabled \
+            -Dtunemu=disabled \
+            -Dstatic=enabled \
+            -Dhardening=false \
+            -Dbuildtype=release
+
+      - name: Build
+        run: |
+          export PATH="$TC_DIR/bin:$PATH"
+          ninja -C build
+
+      - name: Strip and package
+        run: |
+          mkdir -p dist
+          cp build/src/tinc build/src/tincd dist/
+          "$TC_DIR/bin/${{ matrix.gcc_prefix }}strip" dist/tinc dist/tincd
+          file dist/tinc dist/tincd
+          tar -C dist -czf "tinc-${{ matrix.name }}.tar.gz" tinc tincd
+          sha256sum "tinc-${{ matrix.name }}.tar.gz" | tee "tinc-${{ matrix.name }}.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinc-${{ matrix.name }}
+          path: |
+            tinc-${{ matrix.name }}.tar.gz
+            tinc-${{ matrix.name }}.sha256
+
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
