@@ -78,7 +78,7 @@ jobs:
       - name: Download musl cross toolchain
         run: |
           curl -fL --retry 3 -o /tmp/tc.tgz \
-            "https://musl.cc/${{ matrix.toolchain }}.tgz"
+            "https://github.com/mayipashu/tinc/releases/download/toolchains/${{ matrix.toolchain }}.tgz"
           sudo mkdir -p /opt
           sudo tar -C /opt -xzf /tmp/tc.tgz
           "$TC_DIR/bin/${{ matrix.gcc_prefix }}gcc" --version
