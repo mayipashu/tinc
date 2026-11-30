@@ -1,0 +1,5 @@
+config tinc 'main'
+	option enabled '0'
+	option netname 'vpn'
+	option confdir '/etc/tinc/vpn'
+	option config_file '/etc/tinc/config.toml'

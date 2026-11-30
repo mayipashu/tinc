@@ -1,0 +1,61 @@
+#!/bin/sh /etc/rc.common
+# tinc init script for OpenWrt — starts/stops the tinc VPN daemon
+
+START=80
+STOP=20
+
+USE_PROCD=1
+
+TINC_BIN=/usr/bin/tinc
+TINCD_BIN=/usr/bin/tincd
+
+read_uci() {
+	local netname confdir config_file
+	netname=$(uci -q get tinc.main.netname || echo "vpn")
+	confdir=$(uci -q get tinc.main.confdir || echo "/etc/tinc/$netname")
+	config_file=$(uci -q get tinc.main.config_file || echo "")
+	CONFIG_DIR="$confdir"
+	CONFIG_FILE="$config_file"
+	NETNAME="$netname"
+}
+
+start_service() {
+	read_uci
+
+	[ -x "$TINCD_BIN" ] || {
+		logger -t tinc "tincd not found at $TINCD_BIN"
+		return 1
+	}
+
+	# First run (no config dir yet): materialize the single-file config.
+	if [ ! -d "$CONFIG_DIR" ] && [ -n "$CONFIG_FILE" ] && [ -x "$TINC_BIN" ]; then
+		"$TINC_BIN" -c "$CONFIG_DIR" -n "$NETNAME" up --config "$CONFIG_FILE" --no-start \
+			>/dev/null 2>&1
+	fi
+
+	[ -d "$CONFIG_DIR" ] || {
+		logger -t tinc "config directory $CONFIG_DIR does not exist"
+		return 1
+	}
+
+	procd_open_instance tinc
+	procd_set_param command "$TINCD_BIN" -c "$CONFIG_DIR" -d
+	procd_set_param respawn
+	procd_set_param file "$CONFIG_DIR/tinc.conf"
+	procd_close_instance
+}
+
+stop_service() {
+	read_uci
+
+	if [ -x "$TINC_BIN" ]; then
+		"$TINC_BIN" -c "$CONFIG_DIR" -n "$NETNAME" down >/dev/null 2>&1
+	fi
+
+	# Fallback: kill the daemon if it is still around.
+	pidof "$TINCD_BIN" >/dev/null 2>&1 && killall "$TINCD_BIN" 2>/dev/null
+}
+
+service_triggers() {
+	procd_add_reload_trigger "tinc"
+}

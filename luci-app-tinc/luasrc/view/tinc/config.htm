@@ -1,0 +1,62 @@
+<%
+local tinc = require "luci.controller.tinc"
+local s = tinc.settings()
+local body = tinc.config_body()
+%>
+
+<%+header%>
+
+<h2 name="content"><%:tinc VPN — Configuration%></h2>
+
+<form action="<%=url('admin/services/tinc/save')%>" method="post">
+	<input type="hidden" name="token" value="<%=token%>" />
+
+	<div class="cbi-map">
+		<div class="cbi-section">
+			<h3><%:General settings%></h3>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Enable%></label>
+				<div class="cbi-value-field">
+					<input type="checkbox" name="enabled" value="1"<%= s.enabled == "1" and " checked" or "" %> />
+				</div>
+			</div>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Netname%></label>
+				<div class="cbi-value-field">
+					<input type="text" name="netname" value="<%=pcdata(s.netname)%>" />
+				</div>
+			</div>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Config directory%></label>
+				<div class="cbi-value-field">
+					<input type="text" name="confdir" value="<%=pcdata(s.confdir)%>" />
+				</div>
+			</div>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Single-file config%></label>
+				<div class="cbi-value-field">
+					<input type="text" name="config_file" value="<%=pcdata(s.config_file)%>" />
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<div class="cbi-map">
+		<div class="cbi-section">
+			<h3><%:Config file editor%></h3>
+			<div class="cbi-value">
+				<textarea name="config_body" rows="24" style="width:100%; font-family:monospace"><%=pcdata(body)%></textarea>
+			</div>
+		</div>
+	</div>
+
+	<div class="cbi-page-actions">
+		<input type="submit" class="cbi-button cbi-button-apply" value="<%:Save & Apply%>" />
+	</div>
+</form>
+
+<%+footer%>

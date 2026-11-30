@@ -1,0 +1,108 @@
+<%
+local tinc = require "luci.controller.tinc"
+local running = tinc.is_running()
+local nodes = tinc.nodes()
+local subnets = tinc.subnets()
+local s = tinc.settings()
+%>
+
+<%+header%>
+
+<h2 name="content"><%:tinc VPN%></h2>
+
+<% if error then %>
+<div class="alert-message error"><%=pcdata(error)%></div>
+<% end %>
+
+<div class="cbi-map">
+	<div class="cbi-section">
+		<h3><%:Status%></h3>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Service%></label>
+			<div class="cbi-value-field">
+				<% if running then %>
+					<span class="badge badge-success"><%:Running%></span>
+				<% else %>
+					<span class="badge badge-important"><%:Stopped%></span>
+				<% end %>
+			</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Network%></label>
+			<div class="cbi-value-field"><%=pcdata(s.netname)%></div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Config dir%></label>
+			<div class="cbi-value-field"><%=pcdata(s.confdir)%></div>
+		</div>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:Control%></h3>
+		<div class="cbi-section-node">
+			<% if running then %>
+				<form action="<%=url('admin/services/tinc/stop')%>" method="post">
+					<input type="hidden" name="token" value="<%=token%>" />
+					<button class="cbi-button cbi-button-reset" type="submit"><%:Stop%></button>
+				</form>
+			<% else %>
+				<form action="<%=url('admin/services/tinc/start')%>" method="post">
+					<input type="hidden" name="token" value="<%=token%>" />
+					<button class="cbi-button cbi-button-apply" type="submit"><%:Start%></button>
+				</form>
+			<% end %>
+		</div>
+	</div>
+</div>
+
+<div class="cbi-map">
+	<div class="cbi-section">
+		<h3><%:Peers%></h3>
+		<table class="cbi-section-table">
+			<tr class="cbi-section-table-titles">
+				<th class="cbi-section-table-cell"><%:Name%></th>
+				<th class="cbi-section-table-cell"><%:Address%></th>
+				<th class="cbi-section-table-cell"><%:Port%></th>
+				<th class="cbi-section-table-cell"><%:Distance%></th>
+				<th class="cbi-section-table-cell"><%:RX%></th>
+				<th class="cbi-section-table-cell"><%:TX%></th>
+				<th class="cbi-section-table-cell"><%:State%></th>
+			</tr>
+			<% for i, n in ipairs(nodes) do %>
+			<tr class="cbi-section-table-row cbi-rowstyle-<%=i % 2 + 1%>">
+				<td class="cbi-section-table-cell"><%=pcdata(n.name)%><% if n.myself then %> <em>(<%:self%>)</em><% end %></td>
+				<td class="cbi-section-table-cell"><%=pcdata(n.address)%></td>
+				<td class="cbi-section-table-cell"><%=pcdata(n.port)%></td>
+				<td class="cbi-section-table-cell"><%=n.distance%></td>
+				<td class="cbi-section-table-cell"><%=pcdata(n.rx)%></td>
+				<td class="cbi-section-table-cell"><%=pcdata(n.tx)%></td>
+				<td class="cbi-section-table-cell">
+					<% if n.online then %>
+						<span class="badge badge-success"><%:online%></span>
+					<% else %>
+						<span class="badge badge-important"><%:offline%></span>
+					<% end %>
+				</td>
+			</tr>
+			<% end %>
+		</table>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:Subnets%></h3>
+		<table class="cbi-section-table">
+			<tr class="cbi-section-table-titles">
+				<th class="cbi-section-table-cell"><%:Subnet%></th>
+				<th class="cbi-section-table-cell"><%:Owner%></th>
+			</tr>
+			<% for i, n in ipairs(subnets) do %>
+			<tr class="cbi-section-table-row cbi-rowstyle-<%=i % 2 + 1%>">
+				<td class="cbi-section-table-cell"><%=pcdata(n.net)%></td>
+				<td class="cbi-section-table-cell"><%=pcdata(n.owner)%></td>
+			</tr>
+			<% end %>
+		</table>
+	</div>
+</div>
+
+<%+footer%>
