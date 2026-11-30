@@ -47,6 +47,7 @@ typedef struct up_options_t {
 	bool advertise_routes;          /* announce our own interface prefixes */
 	const char *advertise_interface;/* comma separated interface filter */
 	int advertise_interval;         /* rescan period, 0 for the default */
+	bool tcponly;                   /* carry data over the meta (TCP) link */
 } up_options_t;
 
 /* Steps, exposed so profile.c can reuse them. */

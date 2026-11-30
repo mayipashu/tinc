@@ -402,6 +402,21 @@ profile_t *profile_load(const char *filename, char **err) {
 				if(ok) {
 					free(v);
 				}
+			} else if(!strcasecmp(p, "TCPOnly")) {
+				if(!profile_bool(v, &profile->tcponly)) {
+					if(err) {
+						xasprintf(err, "%s:%d: TCPOnly must be yes or no", filename, lineno);
+					}
+
+					free(v);
+					ok = false;
+				}
+
+				profile->set_tcponly = true;
+
+				if(ok) {
+					free(v);
+				}
 			} else {
 				known = false;
 			}
@@ -636,6 +651,7 @@ int profile_up(const char *filename, bool start, bool force) {
 	opts.advertise_routes = profile->advertise_routes;
 	opts.advertise_interface = profile->advertise_interface;
 	opts.advertise_interval = profile->advertise_interval;
+	opts.tcponly = profile->tcponly;
 	opts.start = start;
 	opts.force = force;
 

@@ -95,6 +95,8 @@ typedef struct profile_t {
 	int advertise_interval;
 	bool autoconnect;
 	bool set_autoconnect;
+	bool tcponly;
+	bool set_tcponly;
 
 	/* [discovery] */
 	list_t urls;

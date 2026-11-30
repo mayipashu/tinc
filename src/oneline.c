@@ -335,7 +335,7 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 				                || !strncasecmp(line, "Interface", 9) || !strncasecmp(line, "DeviceType", 10)
 				                || !strncasecmp(line, "Discovery", 9) || !strncasecmp(line, "AutoConnect", 11)
 				                || !strncasecmp(line, "InterfaceAddress", 16) || !strncasecmp(line, "Bridge", 6)
-				                || !strncasecmp(line, "RouteSubnets", 12)) {
+				                || !strncasecmp(line, "RouteSubnets", 12) || !strncasecmp(line, "TCPOnly", 7)) {
 					continue;
 				}
 
@@ -404,6 +404,11 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 	}
 
 	fprintf(f, "AutoConnect = yes\n");
+
+	if(opts->tcponly) {
+		fprintf(f, "TCPOnly = yes\n");
+	}
+
 	fprintf(f, "PingInterval = 30\n");
 	fprintf(f, "MaxTimeout = 60\n");
 
