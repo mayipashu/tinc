@@ -542,6 +542,20 @@ bool oneline_write_subnets(const up_options_t *opts) {
 		fprintf(f, "Subnet = %s/32\n", opts->ipv4);
 	}
 
+	/* Extra subnets declared in [node] Subnet = ..., advertised verbatim. */
+	if(opts->subnets && *opts->subnets) {
+		char *copy = xstrdup(opts->subnets);
+		char *saveptr = NULL;
+
+		for(char *sub = strtok_r(copy, "\n", &saveptr); sub; sub = strtok_r(NULL, "\n", &saveptr)) {
+			if(*sub) {
+				fprintf(f, "Subnet = %s\n", sub);
+			}
+		}
+
+		free(copy);
+	}
+
 	fclose(f);
 	free(kept);
 	return true;

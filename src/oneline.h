@@ -35,6 +35,7 @@ typedef struct up_options_t {
 	const char *mac;                /* MAC address for the tap */
 	const char *address;            /* our externally reachable address */
 	const char *mode;               /* "switch" (default), "hub" or "router" */
+	const char *subnets;            /* extra "Subnet = ..." values, newline separated */
 	char **discovery;
 	int discovery_count;
 	int mtu;

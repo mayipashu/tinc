@@ -76,6 +76,7 @@ typedef struct profile_t {
 	char *name;
 	char *address;          /* address/prefix assigned to the interface */
 	char *mac;
+	char *subnets;          /* extra "Subnet = ..." values, newline separated */
 	int mtu;
 
 	/* [interface] */

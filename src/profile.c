@@ -52,6 +52,7 @@ void profile_free(profile_t *profile) {
 	free(profile->name);
 	free(profile->address);
 	free(profile->mac);
+	free(profile->subnets);
 	free(profile->type);
 	free(profile->iface);
 	free(profile->bridge);
@@ -298,6 +299,16 @@ profile_t *profile_load(const char *filename, char **err) {
 			} else if(!strcasecmp(p, "MAC")) {
 				free(profile->mac);
 				profile->mac = v;
+			} else if(!strcasecmp(p, "Subnet")) {
+				if(profile->subnets) {
+					char *joined = NULL;
+					xasprintf(&joined, "%s\n%s", profile->subnets, v);
+					free(profile->subnets);
+					free(v);
+					profile->subnets = joined;
+				} else {
+					profile->subnets = v;
+				}
 			} else if(!strcasecmp(p, "MTU")) {
 				profile->mtu = atoi(v);
 				free(v);
@@ -619,6 +630,7 @@ int profile_up(const char *filename, bool start, bool force) {
 	opts.mac = profile->mac;
 	opts.mode = profile->mode;
 	opts.address = profile->public_address;
+	opts.subnets = profile->subnets;
 	opts.mtu = profile->mtu;
 	opts.secret = profile->secret;
 	opts.advertise_routes = profile->advertise_routes;
