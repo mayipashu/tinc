@@ -15,21 +15,19 @@ local UCI = uci.cursor()
 
 function index()
 	entry({"admin", "services", "tinc"},
-		alias("admin", "services", "tinc", "overview"), _("tinc VPN"), 40).dependent = true
+		alias("admin", "services", "tinc", "overview"), _("tinc 组网"), 40).dependent = true
 
 	entry({"admin", "services", "tinc", "overview"},
-		template("tinc/overview"), _("Overview"), 10).leaf = true
+		template("tinc/overview"), _("状态总览"), 10).leaf = true
 
 	entry({"admin", "services", "tinc", "config"},
-		template("tinc/config"), _("Config"), 20).leaf = true
+		cbi("tinc"), _("配置"), 20).leaf = true
 
 	entry({"admin", "services", "tinc", "start"}, call("action_start")).leaf = true
 	entry({"admin", "services", "tinc", "stop"},  call("action_stop")).leaf = true
-	entry({"admin", "services", "tinc", "status"}, call("action_status")).leaf = true
-	entry({"admin", "services", "tinc", "save"},   call("action_save")).leaf = true
 end
 
--- Read UCI settings with defaults.
+-- UCI 元信息
 function settings()
 	return {
 		netname     = UCI:get("luci_tinc", "main", "netname")     or "vpn",
@@ -39,15 +37,10 @@ function settings()
 	}
 end
 
-function action_status()
-	luci.http.prepare_content("application/json")
-	luci.http.write_json({ running = is_running() })
-end
-
 function action_start()
 	local s = settings()
 
-	-- First run: materialize the single-file config if it exists.
+	-- 首次启动：如果配置目录不存在且有单文件配置，先用 tinc up 物化配置
 	if not nixio.fs.stat(s.confdir) and s.config_file and nixio.fs.stat(s.config_file) then
 		util.exec("/usr/sbin/tinc -c '" .. s.confdir .. "' -n " .. s.netname ..
 			" up --config '" .. s.config_file .. "' --no-start")
@@ -55,7 +48,7 @@ function action_start()
 
 	if not nixio.fs.stat(s.confdir) then
 		luci.template.render("tinc/overview", {
-			error = "config directory does not exist: " .. s.confdir
+			error = "配置目录不存在: " .. s.confdir .. "，请先在「配置」页填写并保存，或提供单文件配置。"
 		})
 		return
 	end
@@ -69,49 +62,24 @@ function action_stop()
 	luci.http.redirect(luci.dispatcher.build_url("admin/services/tinc/overview"))
 end
 
-function action_save()
-	local s = settings()
-
-	UCI:set("luci_tinc", "main", "netname",     luci.http.formvalue("netname") or s.netname)
-	UCI:set("luci_tinc", "main", "confdir",     luci.http.formvalue("confdir") or s.confdir)
-	UCI:set("luci_tinc", "main", "config_file", luci.http.formvalue("config_file") or s.config_file)
-	UCI:set("luci_tinc", "main", "enabled",     luci.http.formvalue("enabled") or "0")
-	UCI:commit("luci_tinc")
-
-	-- Also write the single-file config body when provided.
-	local body = luci.http.formvalue("config_body")
-	if body and s.config_file then
-		local f = io.open(s.config_file, "w")
-		if f then
-			f:write(body)
-			f:close()
-		end
-	end
-
-	luci.http.redirect(luci.dispatcher.build_url("admin/services/tinc/config"))
-end
-
--- True when a tincd process is running.
 function is_running()
 	return sys.call("pidof tincd >/dev/null 2>&1") == 0
 end
 
--- Parse `tinc dump nodes` output.
---   A id 21b4... at MYSELF port 65535 ... status 0058 ... distance 0 ... rx 34 7385 tx 41 9019
+-- 解析 `tinc dump nodes`
 function nodes()
 	local s = settings()
 	local out = {}
 	local text = util.exec("/usr/sbin/tinc -c '" .. s.confdir .. "' dump nodes")
+
 	if not text or text == "" then
 		return out
 	end
 
 	for line in text:gmatch("[^\n]+") do
 		local name    = line:match("^(%S+)")
-		local id      = line:match("id (%S+)")
 		local address = line:match("at (%S+)")
 		local port    = line:match("port (%S+)")
-		local status  = line:match("status (%S+)")
 		local dist    = line:match("distance (%S+)")
 		local rx      = line:match("rx (%S+) (%S+)")
 		local tx      = line:match("tx (%S+) (%S+)")
@@ -119,16 +87,14 @@ function nodes()
 
 		if name then
 			out[#out + 1] = {
-				name    = name,
-				id      = id or "",
-				address = self and "MYSELF" or (address or "unknown"),
-				port    = port or "unknown",
-				status  = status or "0000",
-				distance= tonumber(dist) or -1,
-				rx      = rx or "0",
-				tx      = tx or "0",
-				myself  = self,
-				online  = self or (tonumber(dist) or -1) >= 0,
+				name = name,
+				address = self and "本机" or (address or "未知"),
+				port = port or "-",
+				distance = tonumber(dist) or -1,
+				rx = rx or "0",
+				tx = tx or "0",
+				myself = self,
+				online = self or (tonumber(dist) or -1) >= 0,
 			}
 		end
 	end
@@ -137,11 +103,12 @@ function nodes()
 	return out
 end
 
--- Parse `tinc dump subnets` output: "1.1.1.1 owner A"
+-- 解析 `tinc dump subnets`
 function subnets()
 	local s = settings()
 	local out = {}
 	local text = util.exec("/usr/sbin/tinc -c '" .. s.confdir .. "' dump subnets")
+
 	if not text or text == "" then
 		return out
 	end
@@ -149,6 +116,7 @@ function subnets()
 	for line in text:gmatch("[^\n]+") do
 		local net   = line:match("^(%S+)")
 		local owner = line:match("owner (%S+)")
+
 		if net and owner then
 			out[#out + 1] = { net = net, owner = owner }
 		end
@@ -159,17 +127,4 @@ function subnets()
 		return a.owner < b.owner
 	end)
 	return out
-end
-
--- Read the single-file config for the editor.
-function config_body()
-	local s = settings()
-	local f = io.open(s.config_file, "r")
-	if not f then
-		return ""
-	end
-
-	local body = f:read("*a")
-	f:close()
-	return body
 end

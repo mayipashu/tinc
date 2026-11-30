@@ -1,22 +1,86 @@
 #!/bin/sh /etc/rc.common
-# tinc init script for OpenWrt — starts/stops the tinc VPN daemon
+# tinc init script for OpenWrt — generates config.toml from UCI and starts tincd
 
 START=80
 STOP=20
 
 USE_PROCD=1
 
-TINC_BIN=/usr/bin/tinc
-TINCD_BIN=/usr/bin/tincd
+TINC_BIN=/usr/sbin/tinc
+TINCD_BIN=/usr/sbin/tincd
 
 read_uci() {
-	local netname confdir config_file
-	netname=$(uci -q get tinc.main.netname || echo "vpn")
-	confdir=$(uci -q get tinc.main.confdir || echo "/etc/tinc/$netname")
-	config_file=$(uci -q get tinc.main.config_file || echo "")
-	CONFIG_DIR="$confdir"
-	CONFIG_FILE="$config_file"
-	NETNAME="$netname"
+	NETNAME=$(uci -q get luci_tinc.main.netname || echo "vpn")
+	CONFDIR=$(uci -q get luci_tinc.main.confdir || echo "/etc/tinc/$NETNAME")
+	CONFIG_FILE=$(uci -q get luci_tinc.main.config_file || echo "/etc/tinc/config.toml")
+}
+
+# 从 UCI 生成单文件 config.toml
+generate_config() {
+	local conf="$CONFIG_FILE"
+	local dir
+	dir=$(dirname "$conf")
+	[ -d "$dir" ] || mkdir -p "$dir"
+
+	{
+		echo "# 由 LuCI 界面生成（tinc 组网）"
+		echo ""
+		echo "[node]"
+		uci -q get luci_tinc.main.name | grep -q . && echo "Name = $(uci -q get luci_tinc.main.name)"
+		uci -q get luci_tinc.main.address | grep -q . && echo "Address = $(uci -q get luci_tinc.main.address)"
+		for s in $(uci -q get luci_tinc.main.subnets); do
+			[ -n "$s" ] && echo "Subnet = $s"
+		done
+		uci -q get luci_tinc.main.mtu | grep -q . && echo "MTU = $(uci -q get luci_tinc.main.mtu)"
+
+		echo ""
+		echo "[network]"
+		echo "Mode = $(uci -q get luci_tinc.main.mode || echo router)"
+		echo "Port = $(uci -q get luci_tinc.main.port || echo 65535)"
+		uci -q get luci_tinc.main.secret | grep -q . && echo "Secret = $(uci -q get luci_tinc.main.secret)"
+		[ "$(uci -q get luci_tinc.main.tcponly)" = "1" ] && echo "TCPOnly = yes"
+
+		if [ "$(uci -q get luci_tinc.main.advertise_routes)" = "1" ]; then
+			echo "AdvertiseRoutes = yes"
+			uci -q get luci_tinc.main.advertise_interface | grep -q . && echo "AdvertiseInterface = $(uci -q get luci_tinc.main.advertise_interface)"
+			uci -q get luci_tinc.main.advertise_interval | grep -q . && echo "AdvertiseInterval = $(uci -q get luci_tinc.main.advertise_interval)"
+		fi
+
+		for p in $(uci -q get luci_tinc.main.peers); do
+			[ -n "$p" ] || continue
+			local pname paddr
+			pname=${p%%:*}
+			paddr=${p#*:}
+			if [ -n "$pname" ] && [ -n "$paddr" ] && [ "$pname" != "$p" ]; then
+				echo ""
+				echo "[peer]"
+				echo "Name = $pname"
+				echo "Address = $paddr"
+			fi
+		done
+
+		local has_disc=0
+		for u in $(uci -q get luci_tinc.main.discovery_urls); do
+			[ -n "$u" ] || continue
+			if [ "$has_disc" = "0" ]; then
+				echo ""
+				echo "[discovery]"
+				has_disc=1
+			fi
+			echo "URL = $u"
+		done
+
+		# 高级：网卡名/类型/桥接
+		if uci -q get luci_tinc.main.iface | grep -q .; then
+			echo ""
+			echo "[interface]"
+			echo "Name = $(uci -q get luci_tinc.main.iface)"
+			uci -q get luci_tinc.main.type | grep -q . && echo "Type = $(uci -q get luci_tinc.main.type)"
+			uci -q get luci_tinc.main.bridge | grep -q . && echo "Bridge = $(uci -q get luci_tinc.main.bridge)"
+		fi
+
+		echo ""
+	} > "$conf"
 }
 
 start_service() {
@@ -27,21 +91,24 @@ start_service() {
 		return 1
 	}
 
-	# First run (no config dir yet): materialize the single-file config.
-	if [ ! -d "$CONFIG_DIR" ] && [ -n "$CONFIG_FILE" ] && [ -x "$TINC_BIN" ]; then
-		"$TINC_BIN" -c "$CONFIG_DIR" -n "$NETNAME" up --config "$CONFIG_FILE" --no-start \
+	# 生成单文件配置（config.toml）
+	generate_config
+
+	# 若 tinc 支持 up 命令（fork 版），用它把 config.toml 物化成配置目录
+	if [ ! -d "$CONFDIR" ] && [ -x "$TINC_BIN" ] && "$TINC_BIN" up --help >/dev/null 2>&1; then
+		"$TINC_BIN" -c "$CONFDIR" -n "$NETNAME" up --config "$CONFIG_FILE" --no-start \
 			>/dev/null 2>&1
 	fi
 
-	[ -d "$CONFIG_DIR" ] || {
-		logger -t tinc "config directory $CONFIG_DIR does not exist"
+	[ -d "$CONFDIR" ] || {
+		logger -t tinc "config directory $CONFDIR does not exist"
 		return 1
 	}
 
 	procd_open_instance tinc
-	procd_set_param command "$TINCD_BIN" -c "$CONFIG_DIR" -d
+	procd_set_param command "$TINCD_BIN" -c "$CONFDIR" -d
 	procd_set_param respawn
-	procd_set_param file "$CONFIG_DIR/tinc.conf"
+	procd_set_param file "$CONFDIR/tinc.conf"
 	procd_close_instance
 }
 
@@ -49,13 +116,12 @@ stop_service() {
 	read_uci
 
 	if [ -x "$TINC_BIN" ]; then
-		"$TINC_BIN" -c "$CONFIG_DIR" -n "$NETNAME" down >/dev/null 2>&1
+		"$TINC_BIN" -c "$CONFDIR" -n "$NETNAME" down >/dev/null 2>&1
 	fi
 
-	# Fallback: kill the daemon if it is still around.
 	pidof "$TINCD_BIN" >/dev/null 2>&1 && killall "$TINCD_BIN" 2>/dev/null
 }
 
 service_triggers() {
-	procd_add_reload_trigger "tinc"
+	procd_add_reload_trigger "luci_tinc"
 }

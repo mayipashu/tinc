@@ -41,6 +41,9 @@ define Package/luci-app-tinc/install
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/controller
 	$(INSTALL_DATA) ./luasrc/controller/tinc.lua $(1)/usr/lib/lua/luci/controller/tinc.lua
 
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/model/cbi
+	$(INSTALL_DATA) ./luasrc/model/cbi/tinc.lua $(1)/usr/lib/lua/luci/model/cbi/tinc.lua
+
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/view/tinc
 	$(INSTALL_DATA) ./luasrc/view/tinc/*.htm $(1)/usr/lib/lua/luci/view/tinc/
 endef
