@@ -221,7 +221,7 @@ bool check_id(const char *id) {
 	}
 
 	for(; *id; id++)
-		if(!isalnum((uint8_t) *id) && *id != '_') {
+		if(!isalnum((uint8_t) *id) && *id != '_' && *id != '-') {
 			return false;
 		}
 

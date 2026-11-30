@@ -524,7 +524,7 @@ profile_t *profile_load(const char *filename, char **err) {
 
 	if(!check_id(profile->name)) {
 		if(err) {
-			xasprintf(err, "%s: invalid node name `%s' (only a-z, A-Z, 0-9 and _ are allowed)", filename, profile->name);
+			xasprintf(err, "%s: invalid node name `%s' (only a-z, A-Z, 0-9, _ and - are allowed)", filename, profile->name);
 		}
 
 		profile_free(profile);

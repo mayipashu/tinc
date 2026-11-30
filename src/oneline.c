@@ -706,7 +706,7 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 	}
 
 	if(!check_id(opts->name)) {
-		fprintf(stderr, "Invalid node name `%s': only a-z, A-Z, 0-9 and _ are allowed.\n", opts->name);
+		fprintf(stderr, "Invalid node name `%s': only a-z, A-Z, 0-9, _ and - are allowed.\n", opts->name);
 		return -1;
 	}
 
