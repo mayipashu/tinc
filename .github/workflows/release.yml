@@ -93,8 +93,8 @@ jobs:
             no-shared no-dso no-tests no-asm no-engine \
             --prefix="$SYSROOT" --openssldir="$SYSROOT/ssl" --libdir=lib \
             --cross-compile-prefix="$TC_DIR/bin/${{ matrix.gcc_prefix }}"
-          make -j"$(nproc)" build_sw
-          sudo make install_sw
+          make -j"$(nproc)" build_libs
+          sudo make install_dev
           ls -la "$SYSROOT/lib/pkgconfig"
 
       - name: Configure tinc (cross)
