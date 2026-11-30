@@ -1,0 +1,53 @@
+name: packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build luci-app-tinc packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ipk + apk
+        run: |
+          python3 packaging/build-packages.py dist
+          ls -la dist/
+          sha256sum dist/* | tee dist/SHA256SUMS
+
+      - name: Verify ipk structure
+        run: |
+          ar t dist/luci-app-tinc_*_all.ipk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-tinc-packages
+          path: dist/
+
+  release:
+    name: Publish packages
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: luci-app-tinc-packages
+          path: dist
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/luci-app-tinc_*.ipk
+            dist/luci-app-tinc_*.apk
+            dist/SHA256SUMS
