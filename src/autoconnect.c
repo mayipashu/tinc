@@ -65,6 +65,21 @@ static void make_new_connection(void) {
 
 		if(!found) {
 			logger(DEBUG_CONNECTIONS, LOG_INFO, "Autoconnecting to %s", n->name);
+
+			/*
+			  Punch a UDP hole before opening the meta connection.
+
+			  The TCP handshake that follows only opens the NAT mapping of
+			  the port it leaves from, which says nothing about the UDP port
+			  a direct path would use.  Probing first warms up the UDP
+			  mapping, so that by the time the connection is up (and a data
+			  key exists) the path is already usable instead of needing
+			  another round of negotiation.
+			*/
+			if(n->address.sa.sa_family == AF_INET || n->address.sa.sa_family == AF_INET6) {
+				try_udp_probe(n);
+			}
+
 			outgoing_t *outgoing = xzalloc(sizeof(*outgoing));
 			outgoing->node = n;
 			list_insert_tail(&outgoing_list, outgoing);
@@ -103,6 +118,13 @@ static void connect_to_unreachable(void) {
 		}
 
 		logger(DEBUG_CONNECTIONS, LOG_INFO, "Autoconnecting to %s", n->name);
+
+		/* Punch the UDP hole first, for the same reason as in
+		 * make_new_connection(). */
+		if(n->address.sa.sa_family == AF_INET || n->address.sa.sa_family == AF_INET6) {
+			try_udp_probe(n);
+		}
+
 		outgoing_t *outgoing = xzalloc(sizeof(*outgoing));
 		outgoing->node = n;
 		list_insert_tail(&outgoing_list, outgoing);

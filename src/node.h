@@ -119,6 +119,35 @@ typedef struct node_t {
 	bool hole_punched;
 	struct timeval hole_punched_time;
 
+	/*
+	 * Direct connection state tracking (EasyTier-style has_directly_connected_conn).
+	 * Once a direct UDP path is confirmed, normal connection setup should not
+	 * try to punch again for this node.
+	 */
+	bool has_directly_connected_conn;
+
+	/*
+	 * Peer address change detection: the last address we actually used to
+	 * send UDP to this node.  When it differs from n->address the peer has
+	 * moved (e.g. new NAT port after reconnect) and hole punching must restart.
+	 */
+	sockaddr_t last_known_address;
+	bool has_last_known_address;
+
+	/*
+	 * Bare probe retry with exponential backoff (EasyTier backoffs in ms:
+	 * 1000, 2000, 2000, 5000, 5000, 10000, 30000, 60000).
+	 */
+	uint8_t bare_probe_retry_count;
+	struct timeval bare_probe_next_retry;
+
+	/*
+	 * NAT type awareness: 0 = unknown, 1 = cone NAT, 2 = symmetric NAT.
+	 * Symmetric NATs allocate a different external port for every destination,
+	 * so hole punching needs multiple rounds with random source ports.
+	 */
+	uint8_t nat_type;
+
 	length_t maxrecentlen;                  /* Maximum size of recently received packets */
 
 	length_t mtu;                           /* Maximum size of packets to send to this node */

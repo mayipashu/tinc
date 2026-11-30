@@ -333,7 +333,9 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 			for(char *line = strtok_r(buf, "\n", &saveptr); line; line = strtok_r(NULL, "\n", &saveptr)) {
 				if(!strncasecmp(line, "Name", 4) || !strncasecmp(line, "Mode", 4)
 				                || !strncasecmp(line, "Interface", 9) || !strncasecmp(line, "DeviceType", 10)
-				                || !strncasecmp(line, "Discovery", 9) || !strncasecmp(line, "AutoConnect", 11)) {
+				                || !strncasecmp(line, "Discovery", 9) || !strncasecmp(line, "AutoConnect", 11)
+				                || !strncasecmp(line, "InterfaceAddress", 16) || !strncasecmp(line, "Bridge", 6)
+				                || !strncasecmp(line, "RouteSubnets", 12)) {
 					continue;
 				}
 
@@ -370,8 +372,8 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 	fprintf(f, "Name = %s\n", opts->name);
 	fprintf(f, "Mode = %s\n", opts->mode ? opts->mode : "switch");
 
-	if(opts->iface && strstr(opts->iface, ".")) {
-		/* Router mode with a tun interface. */
+	if((opts->mode && !strcmp(opts->mode, "router")) || (opts->iface && strstr(opts->iface, "."))) {
+		/* Router mode needs a point-to-point tun interface. */
 		fprintf(f, "DeviceType = tun\n");
 	} else {
 		fprintf(f, "DeviceType = tap\n");
@@ -389,9 +391,37 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 		fprintf(f, "NetworkSecret = %s\n", opts->secret);
 	}
 
+	if(opts->advertise_routes) {
+		fprintf(f, "AdvertiseRoutes = yes\n");
+
+		if(opts->advertise_interface && *opts->advertise_interface) {
+			fprintf(f, "AdvertiseInterface = %s\n", opts->advertise_interface);
+		}
+
+		if(opts->advertise_interval > 0) {
+			fprintf(f, "AdvertiseInterval = %d\n", opts->advertise_interval);
+		}
+	}
+
 	fprintf(f, "AutoConnect = yes\n");
 	fprintf(f, "PingInterval = 30\n");
 	fprintf(f, "MaxTimeout = 60\n");
+
+	/*
+	  Interface plumbing is written as configuration now, so no tinc-up,
+	  tinc-down, subnet-up or subnet-down scripts are generated at all.
+	*/
+	if(opts->ipv4 && *opts->ipv4) {
+		fprintf(f, "InterfaceAddress = %s/%s\n", opts->ipv4, opts->prefix && *opts->prefix ? opts->prefix : "24");
+	}
+
+	if(opts->bridge && *opts->bridge) {
+		fprintf(f, "Bridge = %s\n", opts->bridge);
+	}
+
+	if(!opts->mode || strcmp(opts->mode, "switch")) {
+		fprintf(f, "RouteSubnets = yes\n");
+	}
 
 	if(opts->mtu > 0) {
 		fprintf(f, "MTU = %d\n", opts->mtu);

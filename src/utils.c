@@ -312,3 +312,35 @@ bool mem_eq(const void *s1, const void *s2, size_t n) {
 
 	return diff == 0;
 }
+
+/*
+  Run a program and wait for it.
+
+  Used for the small amount of interface plumbing tincd does itself now
+  (addresses, routes, bridge membership) instead of handing every install a
+  handful of shell scripts to maintain.
+*/
+int run_program(const char *const argv[]) {
+	pid_t pid = fork();
+
+	if(pid < 0) {
+		return -1;
+	}
+
+	if(!pid) {
+		execvp(argv[0], (char *const *)argv);
+		_exit(127);
+	}
+
+	int status = 0;
+
+	if(waitpid(pid, &status, 0) != pid) {
+		return -1;
+	}
+
+	if(!WIFEXITED(status)) {
+		return -1;
+	}
+
+	return WEXITSTATUS(status);
+}

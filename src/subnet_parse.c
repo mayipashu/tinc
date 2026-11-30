@@ -25,7 +25,7 @@
 #include "subnet.h"
 
 /* Changing this default will affect ADD_SUBNET messages - beware of inconsistencies between versions */
-static const int DEFAULT_WEIGHT = 10;
+static const int DEFAULT_WEIGHT = DEFAULT_SUBNET_WEIGHT;
 
 /* Subnet mask handling */
 

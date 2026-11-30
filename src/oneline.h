@@ -43,6 +43,9 @@ typedef struct up_options_t {
 	bool print_record;
 	const char *profile;            /* --config FILE */
 	const char *secret;             /* --secret PASS, shared network password */
+	bool advertise_routes;          /* announce our own interface prefixes */
+	const char *advertise_interface;/* comma separated interface filter */
+	int advertise_interval;         /* rescan period, 0 for the default */
 } up_options_t;
 
 /* Steps, exposed so profile.c can reuse them. */

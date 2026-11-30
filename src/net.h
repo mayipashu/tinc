@@ -176,6 +176,9 @@ extern bool udp_discovery;
  * nodes that know the secret can punch holes into the network.
  */
 extern char *network_secret;
+
+/* Install learned subnets in the kernel routing table without a script. */
+extern bool route_subnets;
 extern int udp_discovery_keepalive_interval;
 extern int udp_discovery_interval;
 extern int udp_discovery_timeout;

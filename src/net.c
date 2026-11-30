@@ -22,6 +22,7 @@
 
 #include "system.h"
 
+#include "advertise.h"
 #include "autoconnect.h"
 #include "conf_net.h"
 #include "conf.h"
@@ -486,9 +487,21 @@ int reload_configuration(void) {
 		}
 	}
 
-	/* Try to make outgoing connections */
+	/*
+	  Try to make outgoing connections */
 
 	try_outgoing_connections();
+
+	/*
+	  Re-advertise prefixes.  The reload above rebuilds our subnet tree from
+	  the configuration, which removes the ones we learned from the
+	  interfaces; forgetting the bookkeeping first keeps the set consistent
+	  and lets the rescan advertise whatever is really there now.
+	*/
+	if(advertise_routes) {
+		advertise_forget_all();
+		advertise_rescan();
+	}
 
 	/* Close connections to hosts that have a changed or deleted host config file */
 

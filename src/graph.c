@@ -267,12 +267,39 @@ static void check_reachability(void) {
 			  UDP path does not stop working because the graph was recomputed.
 			  The proof is kept in hole_punched and re-applied here, and it
 			  expires on its own if nothing refreshes it.
+
+			  A directly connected node (has_directly_connected_conn) keeps its
+			  confirmation as long as the peer is still at the address the
+			  working path used; if it moved, the proof is stale and the hole
+			  has to be punched again from scratch.
 			*/
+			bool address_still_valid = n->has_directly_connected_conn
+			                           && n->has_last_known_address
+			                           && !sockaddrcmp(&n->address, &n->last_known_address);
+
 			if(n->hole_punched && now.tv_sec - n->hole_punched_time.tv_sec < 120) {
 				n->status.udp_confirmed = true;
+			} else if(address_still_valid) {
+				n->status.udp_confirmed = true;
 			} else {
+				/*
+				  A confirmed path that was aimed at a different address means the
+				  peer moved: say so, because otherwise the only trace of it is a
+				  sudden reset with no explanation.
+				*/
+				if(n->has_last_known_address
+				                && sockaddrcmp(&n->address, &n->last_known_address) != 0) {
+					logger(DEBUG_TRAFFIC, LOG_INFO,
+					       "Peer address changed for %s (%s), punching again", n->name, n->hostname);
+				}
+
 				n->hole_punched = false;
 				n->status.udp_confirmed = false;
+				n->has_directly_connected_conn = false;
+
+				/* A moved peer invalidates its retry schedule as well. */
+				n->bare_probe_retry_count = 0;
+				n->has_last_known_address = false;
 			}
 
 			n->maxmtu = MTU;

@@ -91,6 +91,11 @@ static bool send_proxyrequest(connection_t *c) {
 	}
 }
 
+/* Defined next to id_h(), used from send_id() as well. */
+static void secret_id_proof(const char *name, const char *pubkey, char *out, size_t outlen);
+static bool secret_id_valid(const char *name, const char *pubkey, const char *proof);
+static bool learn_peer_key(connection_t *c, const char *name, const char *pubkey);
+
 bool send_id(connection_t *c) {
 	gettimeofday(&c->start, NULL);
 
@@ -102,8 +107,13 @@ bool send_id(connection_t *c) {
 		if(c->outgoing && !ecdsa_active(c->ecdsa)) {
 			c->ecdsa = read_ecdsa_public_key(&c->config_tree, c->name);
 
-			// We don't know the ECDSA key of the peer, try to connect to RSA and then upgrade
-			if(!c->ecdsa) {
+			/*
+			  Without a known key we would normally fall back to the legacy
+			  RSA protocol.  With a NetworkSecret we keep the modern protocol
+			  instead: the peer proves the secret and sends its key in its own
+			  ID request, which arrives right after ours.
+			*/
+			if(!c->ecdsa && !(network_secret && *network_secret)) {
 				minor = 1;
 			}
 		}
@@ -113,6 +123,26 @@ bool send_id(connection_t *c) {
 		if(!send_proxyrequest(c)) {
 			return false;
 		}
+
+	/*
+	  Introduce ourselves with a proof that we know NetworkSecret, so a peer
+	  that has never seen our key can accept us without a host file on its
+	  side.  Only sent when a secret is configured; peers without one keep
+	  the plain ID exchange.
+	*/
+	if(network_secret && *network_secret && myself->connection->ecdsa) {
+		char *pubkey = ecdsa_get_base64_public_key(myself->connection->ecdsa);
+
+		if(pubkey) {
+			char proof[89];
+			secret_id_proof(myself->connection->name, pubkey, proof, sizeof(proof));
+
+			bool ok = send_request(c, "%d %s %d.%d %s %s", ID, myself->connection->name,
+			                       myself->connection->protocol_major, minor, pubkey, proof);
+			free(pubkey);
+			return ok;
+		}
+	}
 
 	return send_request(c, "%d %s %d.%d", ID, myself->connection->name, myself->connection->protocol_major, minor);
 }
@@ -312,10 +342,110 @@ static bool receive_invitation_sptps(void *handle, uint8_t type, const void *dat
 	return true;
 }
 
+/*
+  NetworkSecret as a network membership token.
+
+  tinc identifies peers by Ed25519 key, which normally means every host file has
+  to carry the key of every peer.  That is a lot of bookkeeping for a VPN whose
+  membership is really "whoever knows the password".  When NetworkSecret is
+  set we therefore append our public key and a proof of knowledge of the secret
+  to the ID request, and accept a peer whose key we have never seen if the
+  proof checks out.  The key is then remembered, so this only happens once.
+
+  The proof is bound to the name and the key, so it cannot be replayed to
+  impersonate someone else, and the actual authentication is still done by the
+  SPTPS handshake afterwards: knowing the secret lets a node introduce itself,
+  it does not let it speak for another node.
+*/
+static void secret_id_proof(const char *name, const char *pubkey, char *out, size_t outlen) {
+	sha512_context ctx;
+	sha512_init(&ctx);
+
+	static const char label[] = "tinc secret id";
+	sha512_update(&ctx, label, sizeof(label) - 1);
+	sha512_update(&ctx, network_secret, strlen(network_secret));
+	sha512_update(&ctx, name, strlen(name));
+	sha512_update(&ctx, pubkey, strlen(pubkey));
+
+	uint8_t digest[64];
+	sha512_final(&ctx, digest);
+
+	if(outlen < 89) {
+		out[0] = 0;
+		return;
+	}
+
+	b64encode_tinc(digest, out, sizeof(digest));
+}
+
+static bool secret_id_valid(const char *name, const char *pubkey, const char *proof) {
+	if(!network_secret || !*network_secret || !pubkey || !*pubkey || !proof || !*proof) {
+		return false;
+	}
+
+	char expected[89];
+	secret_id_proof(name, pubkey, expected, sizeof(expected));
+	return !strcmp(expected, proof);
+}
+
+/*
+  Remember the key of a peer we met through the NetworkSecret.
+
+  A host file that already exists is emptied of keys but may carry an Address
+  and other options written by an earlier `tinc up`, so append instead of
+  rewriting it.
+*/
+static bool learn_peer_key(connection_t *c, const char *name, const char *pubkey) {
+	if(!c->config_tree) {
+		c->config_tree = create_configuration();
+	}
+
+	config_t *keycfg = new_config();
+	keycfg->variable = xstrdup("Ed25519PublicKey");
+	keycfg->value = xstrdup(pubkey);
+	keycfg->file = NULL;
+	keycfg->line = 0;
+	config_add(c->config_tree, keycfg);
+
+	ecdsa_t *key = ecdsa_set_base64_public_key(pubkey);
+
+	if(!key) {
+		logger(DEBUG_ALWAYS, LOG_ERR, "Peer %s (%s) sent an invalid Ed25519 public key", name, c->hostname);
+		return false;
+	}
+
+	ecdsa_free(c->ecdsa);
+	c->ecdsa = key;
+
+	char fname[PATH_MAX];
+	snprintf(fname, sizeof(fname), "%s" SLASH "hosts" SLASH "%s", confbase, name);
+
+	bool exists = access(fname, F_OK) == 0;
+	FILE *f = fopen(fname, exists ? "a" : "w");
+
+	if(!f) {
+		logger(DEBUG_ALWAYS, LOG_WARNING, "Could not remember the key of %s in %s: %s", name, fname, strerror(errno));
+		return true;
+	}
+
+	fprintf(f, "Ed25519PublicKey = %s\n", pubkey);
+	fclose(f);
+
+	logger(DEBUG_CONNECTIONS, LOG_INFO, "Learned the Ed25519 key of %s (%s) through NetworkSecret", name, c->hostname);
+	return true;
+}
+
 bool id_h(connection_t *c, const char *request) {
 	char name[MAX_STRING_SIZE];
+	char pubkey[MAX_STRING_SIZE] = "";
+	char proof[MAX_STRING_SIZE] = "";
 
-	if(sscanf(request, "%*d " MAX_STRING " %2d.%3d", name, &c->protocol_major, &c->protocol_minor) < 2) {
+	/* The trailing key and proof are optional: they are only sent by peers
+	 * that have a NetworkSecret configured. */
+	int fields = sscanf(request, "%*d " MAX_STRING " %2d.%3d " MAX_STRING " " MAX_STRING,
+	                    name, &c->protocol_major, &c->protocol_minor, pubkey, proof);
+
+	if(fields < 2) {
 		logger(DEBUG_ALWAYS, LOG_ERR, "Got bad %s from %s (%s)", "ID", c->name,
 		       c->hostname);
 		return false;
@@ -432,19 +562,21 @@ bool id_h(connection_t *c, const char *request) {
 			*/
 			discovery_entry_t *e = discovery_enabled ? discovery_lookup(c->name) : NULL;
 
-			if(!e || !e->pubkey) {
+			if(e && e->pubkey) {
+				config_t *keycfg = new_config();
+				keycfg->variable = xstrdup("Ed25519PublicKey");
+				keycfg->value = xstrdup(e->pubkey);
+				keycfg->file = NULL;
+				keycfg->line = 0;
+				config_add(c->config_tree, keycfg);
+
+				logger(DEBUG_CONNECTIONS, LOG_INFO, "Peer %s (%s) is known from a discovery record", c->name, c->hostname);
+			} else if(secret_id_valid(c->name, pubkey, proof)) {
+				logger(DEBUG_CONNECTIONS, LOG_INFO, "Peer %s (%s) introduced itself with the network secret", c->name, c->hostname);
+			} else {
 				logger(DEBUG_ALWAYS, LOG_ERR, "Peer %s had unknown identity (%s)", c->hostname, c->name);
 				return false;
 			}
-
-			config_t *keycfg = new_config();
-			keycfg->variable = xstrdup("Ed25519PublicKey");
-			keycfg->value = xstrdup(e->pubkey);
-			keycfg->file = NULL;
-			keycfg->line = 0;
-			config_add(c->config_tree, keycfg);
-
-			logger(DEBUG_CONNECTIONS, LOG_INFO, "Peer %s (%s) is known from a discovery record", c->name, c->hostname);
 		}
 
 		if(experimental && !ecdsa_active(c->ecdsa)) {
@@ -452,6 +584,45 @@ bool id_h(connection_t *c, const char *request) {
 		}
 
 		/* Ignore failures if no key known yet */
+	}
+
+	/*
+	  Fill in a missing peer key from the ID request.
+
+	  This has to happen even when a host file exists: a [peer] section may
+	  carry only an Address, and an outgoing connection has its config_tree
+	  before this point.  The key is trusted only when the proof of knowledge
+	  of NetworkSecret vouches for it, and it is remembered afterwards.
+	*/
+	/*
+	  A peer that sends a key must prove the secret, even when we already know
+	  its key: that way changing NetworkSecret really locks the old members
+	  out.  Peers that send no key at all predate this and are let through on
+	  their configured key alone.
+	*/
+	if(network_secret && *network_secret && *pubkey && !secret_id_valid(c->name, pubkey, proof)) {
+		logger(DEBUG_ALWAYS, LOG_ERR, "Peer %s (%s) did not prove knowledge of NetworkSecret", c->name, c->hostname);
+		return false;
+	}
+
+	if(!ecdsa_active(c->ecdsa) && *pubkey) {
+		if(!learn_peer_key(c, c->name, pubkey)) {
+			return false;
+		}
+	} else if(*pubkey) {
+		/*
+		  We already have a key for this name.  A different one means the peer
+		  was reinstalled or someone is impersonating it; we refuse to switch
+		  silently, since pinning the key is the cheaper mistake to explain.
+		*/
+		char *known = ecdsa_get_base64_public_key(c->ecdsa);
+
+		if(known && strcmp(known, pubkey)) {
+			logger(DEBUG_ALWAYS, LOG_WARNING, "The Ed25519 key of %s (%s) has changed; remove %s and reconnect to accept the new one",
+			       c->name, c->hostname, c->name);
+		}
+
+		free(known);
 	}
 
 	if(c->protocol_minor && !ecdsa_active(c->ecdsa)) {

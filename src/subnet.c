@@ -23,6 +23,7 @@
 #include "splay_tree.h"
 #include "control_common.h"
 #include "crypto.h"
+#include "device.h"
 #include "hash.h"
 #include "logger.h"
 #include "net.h"
@@ -30,6 +31,7 @@
 #include "node.h"
 #include "script.h"
 #include "subnet.h"
+#include "utils.h"
 #include "xalloc.h"
 #include "sandbox.h"
 
@@ -321,6 +323,43 @@ subnet_t *lookup_subnet_ipv6(const ipv6_t *address) {
 	return r;
 }
 
+/*
+  Install learned subnets in the kernel routing table.
+
+  This is what subnet-up scripts have always been used for.  Doing it here
+  means a node needs no scripts at all to be useful; the script still runs
+  afterwards, so anyone with a non-standard setup keeps working.
+*/
+static void route_subnet(const char *netstr, subnet_type_t type, bool up) {
+	if(!route_subnets || !iface || !*iface) {
+		return;
+	}
+
+	/* MAC subnets belong to the switch, not to the routing table. */
+	if(type != SUBNET_IPV4 && type != SUBNET_IPV6) {
+		return;
+	}
+
+	const char *argv[8];
+	int n = 0;
+	argv[n++] = "ip";
+
+	if(type == SUBNET_IPV6) {
+		argv[n++] = "-6";
+	}
+
+	argv[n++] = "route";
+	argv[n++] = up ? "replace" : "del";
+	argv[n++] = netstr;
+	argv[n++] = "dev";
+	argv[n++] = iface;
+	argv[n] = NULL;
+
+	if(run_program(argv) != 0 && up) {
+		logger(DEBUG_ALWAYS, LOG_WARNING, "Could not add a route for %s through %s", netstr, iface);
+	}
+}
+
 void subnet_update(node_t *owner, subnet_t *subnet, bool up) {
 	if(!sandbox_can(START_PROCESSES, RIGHT_NOW)) {
 		return;
@@ -368,6 +407,10 @@ void subnet_update(node_t *owner, subnet_t *subnet, bool up) {
 			environment_update(&env, env_subnet, "SUBNET=%s", netstr);
 			environment_update(&env, env_weight, "WEIGHT=%s", weight);
 
+			if(owner != myself) {
+				route_subnet(netstr, subnet->type, up);
+			}
+
 			execute_script(name, &env);
 		}
 	} else {
@@ -384,6 +427,10 @@ void subnet_update(node_t *owner, subnet_t *subnet, bool up) {
 			// Prepare the SUBNET and WEIGHT variables
 			environment_update(&env, env_subnet, "SUBNET=%s", netstr);
 			environment_update(&env, env_weight, "WEIGHT=%s", weight);
+
+			if(owner != myself) {
+				route_subnet(netstr, subnet->type, up);
+			}
 
 			execute_script(name, &env);
 		}

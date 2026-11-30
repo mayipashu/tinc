@@ -88,6 +88,10 @@ typedef struct profile_t {
 	char *port;
 	char *public_address;
 	char *secret;
+	bool advertise_routes;
+	bool set_advertise_routes;
+	char *advertise_interface;
+	int advertise_interval;
 	bool autoconnect;
 	bool set_autoconnect;
 

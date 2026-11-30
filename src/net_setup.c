@@ -22,6 +22,7 @@
 
 #include "system.h"
 
+#include "advertise.h"
 #include "cipher.h"
 #include "conf_net.h"
 #include "conf.h"
@@ -809,6 +810,50 @@ void device_disable(void) {
 }
 
 /*
+  Interface plumbing that used to live in tinc-up/tinc-down scripts.
+
+  Bridge membership and the address on the VPN interface are two lines of
+  configuration now instead of two shell scripts every install has to keep
+  and every upgrade has to migrate.
+*/
+static list_t iface_addresses;
+bool route_subnets = false;
+static char *iface_bridge = NULL;
+
+static void apply_interface_config(void) {
+	if(!iface || !*iface) {
+		return;
+	}
+
+	/* An address can be put on a down interface, a route cannot. */
+	{
+		const char *up_argv[] = {"ip", "link", "set", "dev", iface, "up", NULL};
+		run_program(up_argv);
+	}
+
+	if(iface_bridge && *iface_bridge) {
+		const char *argv[] = {"ip", "link", "set", "dev", iface, "master", iface_bridge, NULL};
+
+		if(run_program(argv) != 0) {
+			logger(DEBUG_ALWAYS, LOG_WARNING, "Could not add %s to bridge %s", iface, iface_bridge);
+		}
+
+		/* The bridge carries the address, the tap stays bare. */
+		return;
+	}
+
+	for list_each(char, address, &iface_addresses) {
+		if(strchr(address, ':')) {
+			const char *argv[] = {"ip", "-6", "addr", "add", address, "dev", iface, NULL};
+			run_program(argv);
+		} else {
+			const char *argv[] = {"ip", "addr", "add", address, "dev", iface, NULL};
+			run_program(argv);
+		}
+	}
+}
+
+/*
   Configure node_t myself and set up the local sockets (listen only)
 */
 static bool setup_myself(void) {
@@ -922,6 +967,45 @@ static bool setup_myself(void) {
 	get_config_bool(lookup_config(&config_tree, "StrictSubnets"), &strictsubnets);
 	get_config_bool(lookup_config(&config_tree, "TunnelServer"), &tunnelserver);
 	strictsubnets |= tunnelserver;
+
+	/*
+	  Route advertisement: hand the prefixes our interfaces have to the rest
+	  of the network, so nobody has to keep a Subnet line in sync by hand.
+	*/
+	get_config_bool(lookup_config(&config_tree, "AdvertiseRoutes"), &advertise_routes);
+
+	if(get_config_string(lookup_config(&config_tree, "AdvertiseInterface"), &advertise_interface) && !*advertise_interface) {
+		free(advertise_interface);
+		advertise_interface = NULL;
+	}
+
+	if(get_config_int(lookup_config(&config_tree, "AdvertiseInterval"), &advertise_interval)) {
+		if(advertise_interval < 5) {
+			logger(DEBUG_ALWAYS, LOG_ERR, "AdvertiseInterval cannot be less than 5 seconds!");
+			return false;
+		}
+	}
+
+	/* Interface plumbing, so no tinc-up/tinc-down scripts are needed. */
+	get_config_bool(lookup_config(&config_tree, "RouteSubnets"), &route_subnets);
+
+	if(get_config_string(lookup_config(&config_tree, "Bridge"), &iface_bridge) && !*iface_bridge) {
+		free(iface_bridge);
+		iface_bridge = NULL;
+	}
+
+	memset(&iface_addresses, 0, sizeof(iface_addresses));
+	iface_addresses.delete = (list_action_t) free;
+
+	for(config_t *cfg = lookup_config(&config_tree, "InterfaceAddress"); cfg; cfg = lookup_config_next(&config_tree, cfg)) {
+		char *address = NULL;
+
+		if(get_config_string(cfg, &address) && address && *address) {
+			list_insert_tail(&iface_addresses, address);
+		} else {
+			free(address);
+		}
+	}
 
 	if(get_config_int(lookup_config(&config_tree, "MaxConnectionBurst"), &max_connection_burst)) {
 		if(max_connection_burst <= 0) {
@@ -1312,9 +1396,19 @@ bool setup_network(void) {
 		device_enable();
 	}
 
+	apply_interface_config();
+
 	/* Run subnet-up scripts for our own subnets */
 
 	subnet_update(myself, NULL, true);
+
+	/*
+	  Advertise the prefixes our own interfaces have, if asked to.  This runs
+	  after setup_myself() so that the subnets are added to a node that already
+	  exists, and after the device is up so that the interface we are
+	  advertising is the one that actually carries traffic.
+	*/
+	advertise_init();
 
 	/*
 	  Peer discovery.  This happens late, after the device and the listening
@@ -1364,6 +1458,10 @@ void close_network_connections(void) {
 
 	exit_requests();
 	exit_edges();
+
+	/* Stop advertising before the subnet tree goes away. */
+	advertise_exit();
+
 	exit_subnets();
 	exit_nodes();
 	exit_connections();

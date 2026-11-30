@@ -1685,6 +1685,9 @@ static ecdsa_t *get_pubkey(FILE *f) {
 const var_t variables[] = {
 	/* Server configuration */
 	{"AddressFamily", VAR_SERVER | VAR_SAFE},
+	{"AdvertiseInterface", VAR_SERVER | VAR_SAFE},
+	{"AdvertiseInterval", VAR_SERVER | VAR_SAFE},
+	{"AdvertiseRoutes", VAR_SERVER | VAR_SAFE},
 	{"AutoConnect", VAR_SERVER | VAR_SAFE},
 	{"BindToAddress", VAR_SERVER | VAR_MULTIPLE},
 	{"BindToInterface", VAR_SERVER},

@@ -62,6 +62,9 @@ typedef struct subnet_t {
 
 #define MAXNETSTR 64
 
+/* Weight a subnet gets when nothing says otherwise. */
+#define DEFAULT_SUBNET_WEIGHT 10
+
 extern splay_tree_t subnet_tree;
 
 extern int subnet_compare(const struct subnet_t *a, const struct subnet_t *b);

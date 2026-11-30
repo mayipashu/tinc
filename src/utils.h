@@ -37,6 +37,9 @@ extern bool is_decimal(const char *str);
 // The reverse of atoi().
 extern char *int_to_str(int num);
 
+/* Run a program to completion, returns its exit status or -1. */
+extern int run_program(const char *const argv[]);
+
 extern size_t b64encode_tinc(const void *src, char *dst, size_t length);
 extern size_t b64encode_tinc_urlsafe(const void *src, char *dst, size_t length);
 extern size_t b64decode_tinc(const char *src, void *dst, size_t length);

@@ -150,6 +150,7 @@ src_tinc = [
 
 src_tincd = [
   'address_cache.c',
+  'advertise.c',
   'autoconnect.c',
   'buffer.c',
   'compression.h',

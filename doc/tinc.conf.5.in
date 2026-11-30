@@ -114,6 +114,47 @@ If
 .Qq any
 is selected, then depending on the operating system both IPv4 and IPv6 or just
 IPv6 listening sockets will be created.
+.It Va AdvertiseInterval Li = Ar seconds Pq 60
+How often the interface prefixes are rescanned when
+.Va AdvertiseRoutes
+is enabled.
+A prefix that has disappeared is withdrawn from the network at the next scan,
+and a new one is advertised.
+The minimum is 5 seconds.
+.It Va AdvertiseInterface Li = Ar list
+A comma separated list of interface names to restrict
+.Va AdvertiseRoutes
+to.
+Without it every interface is used except the loopback one.
+This is useful on a host with a public WAN interface and a private LAN segment,
+where only the latter should be reachable over the VPN.
+.It Va AdvertiseRoutes Li = yes | no Po no Pc
+When this option is enabled tincd advertises the network prefixes its own
+interfaces have, as if they were
+.Va Subnet
+statements, and rescans them every
+.Va AdvertiseInterval
+seconds.
+Other nodes receive them as ordinary ADD_SUBNET messages, so a host that has
+.Ql 1.1.1.1 Ns Pa /32
+on an interface causes every other node to learn a route to
+.Ql 1.1.1.1 Ns Pa /32
+over the VPN.
+This replaces keeping
+.Va Subnet
+lines in host config files in sync by hand, and unlike a static line it follows
+an address the operating system assigned or removed.
+Loopback and link-local IPv6 addresses, and host routes already covered by an
+interface address, are skipped.
+On Linux, connected (non-gateway) routes are advertised as well, which covers a
+host acting as a gateway for a segment it has no address in.
+Note that
+.Va StrictSubnets
+still applies on the receiving side: unless the advertising node's prefixes are
+also listed as
+.Va Subnet
+in the local host config files, they are ignored there.
+
 .It Va AutoConnect Li = yes | no Pq yes
 If set to yes,
 .Nm tinc

@@ -59,6 +59,7 @@ void profile_free(profile_t *profile) {
 	free(profile->port);
 	free(profile->public_address);
 	free(profile->secret);
+	free(profile->advertise_interface);
 
 	list_empty_list(&profile->urls);
 	list_empty_list(&profile->peers);
@@ -338,6 +339,43 @@ profile_t *profile_load(const char *filename, char **err) {
 				free(profile->public_address);
 	free(profile->secret);
 				profile->public_address = v;
+			} else if(!strcasecmp(p, "Secret") || !strcasecmp(p, "NetworkSecret")
+			                || !strcasecmp(p, "Password")) {
+				free(profile->secret);
+				profile->secret = v;
+			} else if(!strcasecmp(p, "AdvertiseRoutes")) {
+				if(!profile_bool(v, &profile->advertise_routes)) {
+					if(err) {
+						xasprintf(err, "%s:%d: AdvertiseRoutes must be yes or no", filename, lineno);
+					}
+
+					free(v);
+					ok = false;
+				}
+
+				profile->set_advertise_routes = true;
+
+				if(ok) {
+					free(v);
+				}
+			} else if(!strcasecmp(p, "AdvertiseInterface")) {
+				free(profile->advertise_interface);
+				profile->advertise_interface = v;
+			} else if(!strcasecmp(p, "AdvertiseInterval")) {
+				char *end = NULL;
+				long interval = strtol(v, &end, 10);
+
+				if(!end || *end || interval < 5 || interval > 86400) {
+					if(err) {
+						xasprintf(err, "%s:%d: AdvertiseInterval must be 5..86400", filename, lineno);
+					}
+
+					free(v);
+					ok = false;
+				} else {
+					profile->advertise_interval = (int) interval;
+					free(v);
+				}
 			} else if(!strcasecmp(p, "AutoConnect")) {
 				if(!profile_bool(v, &profile->autoconnect)) {
 					if(err) {
@@ -583,6 +621,9 @@ int profile_up(const char *filename, bool start, bool force) {
 	opts.address = profile->public_address;
 	opts.mtu = profile->mtu;
 	opts.secret = profile->secret;
+	opts.advertise_routes = profile->advertise_routes;
+	opts.advertise_interface = profile->advertise_interface;
+	opts.advertise_interval = profile->advertise_interval;
 	opts.start = start;
 	opts.force = force;
 
@@ -611,7 +652,7 @@ int profile_up(const char *filename, bool start, bool force) {
 
 	if(oneline_write_config(&opts, profile->port, profile->interval, profile->tls_verify, profile->set_tls_verify)) {
 		if(oneline_ensure_keys(profile->name) && oneline_write_subnets(&opts)
-		                && profile_write_peers(profile) && oneline_write_scripts(&opts)) {
+		                && profile_write_peers(profile)) {
 			printf("Configuration for %s written to %s\n", profile->name, confbase);
 			result = 0;
 

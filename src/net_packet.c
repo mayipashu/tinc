@@ -226,6 +226,16 @@ static void udp_probe_h(node_t *n, vpn_packet_t *packet, length_t len) {
 	if(!n->status.udp_confirmed) {
 		n->status.udp_confirmed = true;
 
+		/*
+		  A keyed round trip confirms a direct path just as a bare probe does.
+		  Record that so the direct-connection gate treats both the same way,
+		  and remember the address it was proven on.
+		*/
+		n->has_directly_connected_conn = true;
+		n->bare_probe_retry_count = 0;
+		n->last_known_address = n->address;
+		n->has_last_known_address = true;
+
 		if(!n->address_cache) {
 			n->address_cache = open_address_cache(n);
 		}
@@ -1283,7 +1293,14 @@ static void bare_probe_tag(const uint8_t *data, size_t len, uint8_t type,
 	memzero(key, sizeof(key));
 }
 
-static void send_bare_probe_to(node_t *n, uint8_t type) {
+/*
+  Build a bare probe datagram for n and send it to an explicit destination.
+
+  send_bare_probe_to() only ever needs n->address, but symmetric NAT traversal
+  has to aim at a whole window of neighbouring ports, so the destination and
+  the source socket are parameters here.
+*/
+static bool send_bare_probe_from(node_t *n, uint8_t type, const sockaddr_t *dest, size_t sock) {
 	uint8_t buf[BARE_PROBE_SIZE];
 	size_t pos = 0;
 
@@ -1309,24 +1326,130 @@ static void send_bare_probe_to(node_t *n, uint8_t type) {
 
 	pos += BARE_PROBE_TAG_SIZE;
 
-	size_t sock = SIZE_MAX;
-
-	for(int i = 0; i < listen_sockets; i++) {
-		if(listen_socket[i].sa.sa.sa_family == n->address.sa.sa_family) {
-			sock = i;
-			break;
+	if(sock == SIZE_MAX) {
+		for(int i = 0; i < listen_sockets; i++) {
+			if(listen_socket[i].sa.sa.sa_family == dest->sa.sa_family) {
+				sock = i;
+				break;
+			}
 		}
 	}
 
 	if(sock == SIZE_MAX) {
 		logger(DEBUG_CONNECTIONS, LOG_DEBUG, "No socket for address family of %s, not sending bare probe", n->name);
-		return;
+		return false;
 	}
 
 	logger(DEBUG_TRAFFIC, LOG_INFO, "Sending bare %s probe to %s (%s)", type == BARE_PROBE_REPLY ? "reply" : "request", n->name, n->hostname);
 
-	if(sendto(listen_socket[sock].udp.fd, (const char *)buf, pos, 0, &n->address.sa, SALEN(n->address.sa)) < 0 && !sockwouldblock(sockerrno)) {
+	if(sendto(listen_socket[sock].udp.fd, (const char *)buf, pos, 0, &dest->sa, SALEN(dest->sa)) < 0 && !sockwouldblock(sockerrno)) {
 		logger(DEBUG_TRAFFIC, LOG_WARNING, "Error sending bare probe to %s (%s): %s", n->name, n->hostname, sockstrerror(sockerrno));
+		return false;
+	}
+
+	return true;
+}
+
+static void send_bare_probe_to(node_t *n, uint8_t type) {
+	send_bare_probe_from(n, type, &n->address, SIZE_MAX);
+}
+
+/*
+  Bare probe retry backoff, in milliseconds.
+
+  Mirrors EasyTier's DirectConnectorLauncher schedule (1s, 2s, 2s, 5s, 5s,
+  10s, 30s, 60s): retry quickly while the two sides are still lining up, then
+  slow down so an unreachable peer does not attract a probe every couple of
+  seconds forever.
+*/
+static const int bare_probe_backoff_ms[] = {1000, 2000, 2000, 5000, 5000, 10000, 30000, 60000};
+#define BARE_PROBE_BACKOFF_COUNT (sizeof(bare_probe_backoff_ms) / sizeof(bare_probe_backoff_ms[0]))
+
+static struct timeval bare_probe_backoff(node_t *n) {
+	size_t idx = n->bare_probe_retry_count;
+
+	if(idx >= BARE_PROBE_BACKOFF_COUNT) {
+		idx = BARE_PROBE_BACKOFF_COUNT - 1;
+	}
+
+	struct timeval tv;
+	tv.tv_sec = bare_probe_backoff_ms[idx] / 1000;
+	tv.tv_usec = (bare_probe_backoff_ms[idx] % 1000) * 1000;
+	return tv;
+}
+
+/* Move the port of an IPv4/IPv6 sockaddr by offset, refusing to leave range. */
+static bool sockaddr_shift_port(sockaddr_t *sa, int offset) {
+	if(sa->sa.sa_family == AF_INET) {
+		int port = ntohs(sa->in.sin_port) + offset;
+
+		if(port < 1 || port > 65535) {
+			return false;
+		}
+
+		sa->in.sin_port = htons(port);
+		return true;
+	}
+
+	if(sa->sa.sa_family == AF_INET6) {
+		int port = ntohs(sa->in6.sin6_port) + offset;
+
+		if(port < 1 || port > 65535) {
+			return false;
+		}
+
+		sa->in6.sin6_port = htons(port);
+		return true;
+	}
+
+	return false;
+}
+
+/*
+  Symmetric NAT port range traversal.
+
+  A symmetric NAT allocates a different external port for every destination, so
+  the port a peer advertised may be off by a small and unstable amount.  Send
+  the probe to a window of neighbouring ports around the advertised one; the
+  peer's mapping towards us is fixed once it has probed us, so one of these
+  destinations is likely to line up with it.
+*/
+#define SYM_NAT_PORT_SPREAD 6
+
+static void send_symmetric_nat_burst(node_t *n, uint8_t type) {
+	for(int off = -SYM_NAT_PORT_SPREAD; off <= SYM_NAT_PORT_SPREAD; off++) {
+		if(off == 0) {
+			continue;
+		}
+
+		sockaddr_t dest = n->address;
+
+		if(!sockaddr_shift_port(&dest, off)) {
+			continue;
+		}
+
+		send_bare_probe_from(n, type, &dest, SIZE_MAX);
+	}
+}
+
+/*
+  The same sweep for keyed probes: send_udp_probe_packet() aims at n->address,
+  so the address is shifted temporarily and restored afterwards.
+*/
+static void send_symmetric_nat_burst_keyed(node_t *n) {
+	for(int off = -SYM_NAT_PORT_SPREAD; off <= SYM_NAT_PORT_SPREAD; off++) {
+		if(off == 0) {
+			continue;
+		}
+
+		sockaddr_t saved = n->address;
+
+		if(!sockaddr_shift_port(&n->address, off)) {
+			continue;
+		}
+
+		send_udp_probe_packet(n, MIN_PROBE_SIZE);
+		n->address = saved;
 	}
 }
 
@@ -1353,8 +1476,40 @@ void try_udp_probe(node_t *n) {
 		return;
 	}
 
+	/*
+	 * Direct connection state tracking (has_directly_connected_conn gate).
+	 * While a direct path is freshly proven, connection setup must not punch
+	 * again.  The gate is time-limited on purpose: NAT mappings expire, so an
+	 * old proof has to be refreshed or a working path would silently rot once
+	 * the mapping is gone.
+	 */
+	if(n->has_directly_connected_conn && n->status.udp_confirmed) {
+		struct timeval since_proof;
+		timersub(&now, &n->hole_punched_time, &since_proof);
+
+		if(since_proof.tv_sec < udp_discovery_keepalive_interval) {
+			return;
+		}
+	}
+
 	if(n->status.udp_confirmed && !n->hole_punched) {
 		return;
+	}
+
+	/*
+	 * Peer address change detection: if the address we last used differs from
+	 * n->address the peer has moved (e.g. new NAT port after reconnect) and
+	 * hole punching must restart.  We reset udp_confirmed so a fresh probe
+	 * exchange verifies the new mapping.
+	 */
+	if(n->has_last_known_address
+	   && sockaddrcmp(&n->address, &n->last_known_address) != 0) {
+		logger(DEBUG_TRAFFIC, LOG_INFO,
+		       "Peer address changed for %s (%s), resetting UDP confirmation",
+		       n->name, n->hostname);
+		n->status.udp_confirmed = false;
+		n->hole_punched = false;
+		n->has_directly_connected_conn = false;
 	}
 
 	struct timeval elapsed;
@@ -1364,12 +1519,31 @@ void try_udp_probe(node_t *n) {
 		return;
 	}
 
+	/*
+	 * Exponential backoff for bare probes.  A keyed probe can be answered by
+	 * a node we already have a session with, so the fixed discovery interval
+	 * is fine there.  A bare probe goes to a node we only reach through a
+	 * relay; if it keeps going unanswered there is no point in repeating it
+	 * every two seconds, so follow the retry schedule instead.
+	 */
+	bool bare = !(n->status.validkey || n->connection);
+
+	if(bare && n->bare_probe_retry_count > 0) {
+		struct timeval since_retry;
+		timersub(&now, &n->bare_probe_next_retry, &since_retry);
+
+		/* timersub normalises, so a negative tv_sec is the whole story. */
+		if(since_retry.tv_sec < 0) {
+			return;
+		}
+	}
+
 	gettimeofday(&now, NULL);
 	n->udp_ping_sent = now;
 	n->status.ping_sent = true;
 
 	/*
-	  Pin the destination and the source socket for a probe.
+	 * Pin the destination and the source socket for a probe.
 
 	  choose_udp_address() deliberately rotates both while a path is
 	  unconfirmed, which is reasonable for data traffic but fatal for hole
@@ -1381,9 +1555,19 @@ void try_udp_probe(node_t *n) {
 	bool confirmed = n->status.udp_confirmed;
 	n->status.udp_confirmed = true;
 
-	if(n->status.validkey || n->connection) {
+	if(!bare) {
 		logger(DEBUG_TRAFFIC, LOG_INFO, "Sending standalone UDP probe to %s (%s)", n->name, n->hostname);
 		send_udp_probe_packet(n, MIN_PROBE_SIZE);
+
+		/*
+		  Behind a symmetric NAT the peer's advertised port is off by an
+		  unstable amount, so sweep a window around it.  A cone NAT ignores
+		  the extra datagrams, so the cost of being wrong is a handful of
+		  packets.
+		*/
+		if(n->nat_type == 2) {
+			send_symmetric_nat_burst_keyed(n);
+		}
 	} else {
 		/*
 		  No SPTPS session with this node yet: it is only reachable through a
@@ -1391,7 +1575,31 @@ void try_udp_probe(node_t *n) {
 		  the far end answers without needing a key.
 		*/
 		send_bare_probe_to(n, BARE_PROBE_REQUEST);
+
+		/*
+		  Symmetric NAT awareness: the advertised port is likely wrong, so
+		  sweep a window around it as well.  Cone NATs map the port one-to-one
+		  and the extra datagrams simply hit closed ports.
+		*/
+		if(n->nat_type == 2) {
+			send_symmetric_nat_burst(n, BARE_PROBE_REQUEST);
+		}
+
+		/* Schedule the next attempt according to the backoff table. */
+		struct timeval delay = bare_probe_backoff(n);
+		timeradd(&now, &delay, &n->bare_probe_next_retry);
+
+		if(n->bare_probe_retry_count < BARE_PROBE_BACKOFF_COUNT) {
+			n->bare_probe_retry_count++;
+		}
 	}
+
+	/*
+	 * Remember which address this probe was aimed at.  If n->address changes
+	 * later, the peer has moved and the hole has to be punched afresh.
+	 */
+	n->last_known_address = n->address;
+	n->has_last_known_address = true;
 
 	n->status.udp_confirmed = confirmed;
 }
@@ -1945,6 +2153,51 @@ static node_t *try_harder(const sockaddr_t *from, const vpn_packet_t *pkt) {
 }
 
 /*
+  Rough NAT type detection from an observed peer address.
+
+  A symmetric NAT gives the peer a different external port for every
+  destination it talks to.  If the address we observe for a peer shares its IP
+  with the address it advertised but uses a different port, the peer is (at
+  least sometimes) behind one, and hole punching should sweep a port window.
+  Cone NATs keep one mapping per internal endpoint, so port and address match.
+*/
+static void detect_peer_nat_type(node_t *n, const sockaddr_t *observed) {
+	if(observed->sa.sa_family != n->address.sa.sa_family) {
+		return;
+	}
+
+	uint8_t detected = 0;
+
+	if(observed->sa.sa_family == AF_INET) {
+		if(observed->in.sin_addr.s_addr != n->address.in.sin_addr.s_addr) {
+			return;
+		}
+
+		detected = (observed->in.sin_port != n->address.in.sin_port) ? 2 : 1;
+	} else if(observed->sa.sa_family == AF_INET6) {
+		if(memcmp(&observed->in6.sin6_addr, &n->address.in6.sin6_addr, sizeof(struct in6_addr)) != 0) {
+			return;
+		}
+
+		detected = (observed->in6.sin6_port != n->address.in6.sin6_port) ? 2 : 1;
+	}
+
+	if(!detected) {
+		return;
+	}
+
+	/* Symmetric wins over cone: one observed port mismatch is evidence enough,
+	 * while a match only proves cone NAT as long as nothing contradicted it. */
+	if(detected == 2 && n->nat_type != 2) {
+		logger(DEBUG_TRAFFIC, LOG_INFO, "Peer %s (%s) appears to be behind a symmetric NAT, will sweep ports", n->name, n->hostname);
+		n->nat_type = 2;
+	} else if(detected == 1 && n->nat_type == 0) {
+		logger(DEBUG_TRAFFIC, LOG_DEBUG, "Peer %s (%s) appears to be behind a cone NAT", n->name, n->hostname);
+		n->nat_type = 1;
+	}
+}
+
+/*
   Handle a bare hole-punching probe.
 
   Returns true when the packet was one of ours and has been fully dealt with,
@@ -2011,6 +2264,7 @@ static bool handle_bare_probe(vpn_packet_t *pkt, sockaddr_t *addr) {
 	  exchange, since the address it advertises for itself is useless behind NAT.
 	*/
 	update_node_reflexive(sender, addr);
+	detect_peer_nat_type(sender, addr);
 
 	if(type == BARE_PROBE_REQUEST) {
 		/* Answer from the same address we were probed on, so that our own NAT
@@ -2041,6 +2295,15 @@ static bool handle_bare_probe(vpn_packet_t *pkt, sockaddr_t *addr) {
 			sender->hole_punched = true;
 			sender->hole_punched_time = now;
 		}
+
+		/*
+		  The hole is open: stop retrying on the backoff schedule and mark the
+		  node as directly connected so connection setup does not punch again.
+		*/
+		sender->bare_probe_retry_count = 0;
+		sender->has_directly_connected_conn = true;
+		sender->last_known_address = *addr;
+		sender->has_last_known_address = true;
 	}
 
 	return true;
