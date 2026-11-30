@@ -5,11 +5,15 @@ Produces:
   luci-app-tinc_<ver>_all.ipk   (opkg / ar archive)
   luci-app-tinc_<ver>_all.apk   (apk-tools 3.x / v2 format)
 
-The .apk follows the apk-tools v2 container format:
-  three gzip members: signature(optional) + control + data,
-  datahash = sha256(compressed data.tar.gz),
-  per-file APK-TOOLS.checksum.SHA1 in pax headers,
-  control tar with its end-of-archive zero blocks removed (--cut).
+The .apk follows the apk-tools v2 container format (researched against
+apk-tools source + a real Alpine v2 package):
+
+  * two gzip members: control (cut) + data
+  * datahash = sha256(compressed data.tar.gz)
+  * .PKGINFO carries size (installed_size) and datahash
+  * per-file APK-TOOLS.checksum.SHA1 in pax headers (plus ctime/atime)
+  * pax header names use "./PaxHeaders/<path>"
+  * arch = noarch
 """
 
 import gzip
@@ -18,6 +22,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 
 VERSION = "1.0-r1"
 ARCH = "all"
@@ -25,13 +30,13 @@ ARCH = "all"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "luci-app-tinc")
 
-# Install layout inside the package.
+# Install layout inside the package.  The init.d script is intentionally
+# NOT shipped: the official `tinc` package already owns /etc/init.d/tinc.
 FILES = [
     ("luasrc/controller/tinc.lua", "usr/lib/lua/luci/controller/tinc.lua", 0o644),
     ("luasrc/view/tinc/overview.htm", "usr/lib/lua/luci/view/tinc/overview.htm", 0o644),
     ("luasrc/view/tinc/config.htm", "usr/lib/lua/luci/view/tinc/config.htm", 0o644),
     ("root/etc/config/luci_tinc", "etc/config/luci_tinc", 0o644),
-    ("root/etc/init.d/tinc", "etc/init.d/tinc", 0o755),
 ]
 
 PKGINFO = (
@@ -69,8 +74,8 @@ def tar_header(name, size, typeflag=b"0", mode=0o644):
     h[156] = typeflag[0]
     h[257:263] = b"ustar\0"
     h[263:265] = b"00"
-    h[265:297] = b"root\0" + b"\0" * 27
-    h[297:329] = b"root\0" + b"\0" * 27
+    h[265:297] = b"\0" * 32  # uname empty (matches apk_tar)
+    h[297:329] = b"\0" * 32  # gname empty
     chk = sum(h)
     h[148:156] = f"{chk:06o}\0 ".encode()
     return bytes(h)
@@ -101,8 +106,6 @@ def stage_files(dest):
 
 
 def build_ipk(outdir):
-    """opkg ipk = ar(debian-binary, control.tar.gz, data.tar.gz)."""
-    import tempfile
     d = tempfile.mkdtemp()
     data = os.path.join(d, "data")
     ctrl = os.path.join(d, "control")
@@ -111,13 +114,11 @@ def build_ipk(outdir):
 
     open(os.path.join(d, "debian-binary"), "w").write("2.0\n")
     open(os.path.join(ctrl, "control"), "w").write(CONTROL)
-
     subprocess.run(["tar", "czf", os.path.join(d, "control.tar.gz"),
                     "-C", ctrl, "./control"], check=True)
     subprocess.run(["tar", "czf", os.path.join(d, "data.tar.gz"),
                     "-C", data, "."], check=True)
 
-    out = os.path.join(outdir, f"luci-app-tinc_{VERSION}_{ARCH}.ipk")
     with open(os.path.join(d, "debian-binary"), "rb") as f:
         deb = f.read()
     with open(os.path.join(d, "control.tar.gz"), "rb") as f:
@@ -125,7 +126,7 @@ def build_ipk(outdir):
     with open(os.path.join(d, "data.tar.gz"), "rb") as f:
         dt = f.read()
 
-    # ar archive: "!<arch>\n", then 60-byte headers per member.
+    out = os.path.join(outdir, f"luci-app-tinc_{VERSION}_{ARCH}.ipk")
     members = [("debian-binary", deb), ("control.tar.gz", ct), ("data.tar.gz", dt)]
     out_b = io.BytesIO()
     out_b.write(b"!<arch>\n")
@@ -140,13 +141,11 @@ def build_ipk(outdir):
 
 
 def build_apk(outdir):
-    """apk-tools v2: gzip(control cut) + gzip(data with pax checksums)."""
-    import tempfile
     d = tempfile.mkdtemp()
     data = os.path.join(d, "data")
     stage_files(data)
 
-    # data.tar with pax checksums (APK-TOOLS.checksum.SHA1) + ctime/atime
+    total_size = 0
     out = io.BytesIO()
     for root, dirs, files in os.walk(data):
         dirs.sort()
@@ -154,17 +153,18 @@ def build_apk(outdir):
         for name in dirs:
             arc = os.path.relpath(os.path.join(root, name), data)
             pax = pax_record("ctime", "0") + pax_record("atime", "0")
-            out.write(tar_header(f"PaxHeaders.0/{arc}", len(pax), b"x"))
+            out.write(tar_header(f"./PaxHeaders/{arc}", len(pax), b"x"))
             out.write(pad(pax))
             out.write(tar_header(arc, 0, b"5", 0o755))
         for name in files:
             full = os.path.join(root, name)
             arc = os.path.relpath(full, data)
             blob = open(full, "rb").read()
+            total_size += len(blob)
             sha1 = hashlib.sha1(blob).hexdigest()
             pax = (pax_record("ctime", "0") + pax_record("atime", "0") +
                    pax_record("APK-TOOLS.checksum.SHA1", sha1))
-            out.write(tar_header(f"PaxHeaders.0/{arc}", len(pax), b"x"))
+            out.write(tar_header(f"./PaxHeaders/{arc}", len(pax), b"x"))
             out.write(pad(pax))
             out.write(tar_header(arc, len(blob), b"0", 0o755))
             out.write(pad(blob))
@@ -172,9 +172,12 @@ def build_apk(outdir):
     data_gz = gzip.compress(out.getvalue(), compresslevel=9, mtime=0)
     datahash = hashlib.sha256(data_gz).hexdigest()
 
-    # control.tar (just .PKGINFO), cut trailing zero blocks
-    pkginfo = PKGINFO + f"datahash = {datahash}\n"
+    pkginfo = PKGINFO + f"size = {total_size}\ndatahash = {datahash}\n"
+
     ctrl = io.BytesIO()
+    pax_ctrl = pax_record("ctime", "0") + pax_record("atime", "0")
+    ctrl.write(tar_header("./PaxHeaders/.PKGINFO", len(pax_ctrl), b"x"))
+    ctrl.write(pad(pax_ctrl))
     ctrl.write(tar_header(".PKGINFO", len(pkginfo), b"0", 0o644))
     ctrl.write(pad(pkginfo.encode()))
     ctrl.write(b"\0" * 1024)
