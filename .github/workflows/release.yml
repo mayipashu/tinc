@@ -91,7 +91,7 @@ jobs:
           cd /tmp/openssl-3.0.15
           ./Configure "${{ matrix.openssl_target }}" \
             no-shared no-dso no-tests no-asm no-engine \
-            --prefix="$SYSROOT" --openssldir="$SYSROOT/ssl" \
+            --prefix="$SYSROOT" --openssldir="$SYSROOT/ssl" --libdir=lib \
             --cross-compile-prefix="$TC_DIR/bin/${{ matrix.gcc_prefix }}"
           make -j"$(nproc)" build_sw
           sudo make install_sw
