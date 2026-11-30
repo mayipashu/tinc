@@ -747,21 +747,18 @@ int oneline_start_daemon(bool force) {
 	}
 
 	static char dash_c[] = "-c";
-	static char dash_D[] = "-D";
 	static char dash_d[] = "-d";
 	static char one[] = "1";
-	static char dash_nodetach[] = "--no-detach";
 
 	(void)force;
 
+	/* No -D here: tincd daemonizes itself, so `tinc up` returns immediately. */
 	char *args[] = {
 		tincd,
 		dash_c, (char *)confbase,
-		dash_D, dash_d, one,
+		dash_d, one,
 		NULL,
 	};
-
-	(void)dash_nodetach;
 
 	int status = run(args);
 	free(tincd);
@@ -838,14 +835,14 @@ int cmd_up(int argc, char *argv[]) {
 	}
 
 	static char dash_c[] = "-c";
-	static char dash_D[] = "-D";
 	static char dash_d[] = "-d";
 	static char one[] = "1";
 
+	/* No -D here: tincd daemonizes itself, so `tinc up` returns immediately. */
 	char *args[] = {
 		tincd,
 		dash_c, (char *)confbase,
-		dash_D, dash_d, one,
+		dash_d, one,
 		NULL,
 	};
 
