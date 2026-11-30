@@ -104,7 +104,8 @@ mac.placeholder = "02:00:00:00:00:01"
 mac.datatype = "macaddr"
 
 bridge = s:taboption("advanced", Value, "bridge", "桥接接口",
-	"交换模式下，把 VPN 网卡桥接进这个接口（如 br-lan），与局域网同二层。")
+	"交换模式下，把 VPN 网卡桥接进这个接口（如 br-lan），与局域网同二层。<br>仅交换模式需要，路由模式无需填写。")
 bridge.placeholder = "br-lan"
+bridge:depends("mode", "switch")
 
 return m
