@@ -13,6 +13,26 @@ static bool makedir(const char *path, mode_t mode) {
 			return true;
 		}
 
+		if(errno == ENOENT) {
+			/* Parent directory is missing; create it first (mkdir -p). */
+			char *parent = xstrdup(path);
+			char *slash = strrchr(parent, '/');
+
+			if(slash && slash != parent) {
+				*slash = 0;
+				bool ok = makedir(parent, mode);
+				free(parent);
+
+				if(!ok) {
+					return false;
+				}
+
+				return makedir(path, mode);
+			}
+
+			free(parent);
+		}
+
 		fprintf(stderr, "Could not create directory %s: %s\n", path, strerror(errno));
 		return false;
 	}
