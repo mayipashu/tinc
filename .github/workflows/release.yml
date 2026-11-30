@@ -152,7 +152,6 @@ jobs:
           "$TC_DIR/bin/${{ matrix.gcc_prefix }}strip" dist/tinc dist/tincd
           file dist/tinc dist/tincd
           tar -C dist -czf "tinc-${{ matrix.name }}.tar.gz" tinc tincd
-          sha256sum "tinc-${{ matrix.name }}.tar.gz" | tee "tinc-${{ matrix.name }}.sha256"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -160,7 +159,6 @@ jobs:
           name: tinc-${{ matrix.name }}
           path: |
             tinc-${{ matrix.name }}.tar.gz
-            tinc-${{ matrix.name }}.sha256
 
   build-windows:
     name: windows-x86_64
@@ -209,9 +207,7 @@ jobs:
           mkdir -p dist
           cp build/src/tinc.exe build/src/tincd.exe dist/
           file dist/tinc.exe dist/tincd.exe || true
-          sha256sum dist/tinc.exe dist/tincd.exe | tee tinc-windows-x86_64.sha256
           tar -C dist -czf "tinc-windows-x86_64.tar.gz" tinc.exe tincd.exe
-          sha256sum "tinc-windows-x86_64.tar.gz" | tee "tinc-windows-x86_64.tar.gz.sha256"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -219,7 +215,6 @@ jobs:
           name: tinc-windows-x86_64
           path: |
             tinc-windows-x86_64.tar.gz
-            tinc-windows-x86_64.tar.gz.sha256
 
   release:
     name: Publish release

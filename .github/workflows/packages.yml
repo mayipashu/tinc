@@ -20,7 +20,6 @@ jobs:
         run: |
           python3 packaging/build-packages.py dist
           ls -la dist/
-          sha256sum dist/* | tee dist/SHA256SUMS
 
       - name: Verify ipk structure
         run: |
@@ -50,4 +49,3 @@ jobs:
           files: |
             dist/luci-app-tinc_*.ipk
             dist/luci-app-tinc_*.apk
-            dist/SHA256SUMS
