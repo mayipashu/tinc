@@ -32,10 +32,10 @@ end
 -- Read UCI settings with defaults.
 function settings()
 	return {
-		netname     = UCI:get("tinc", "main", "netname")     or "vpn",
-		confdir     = UCI:get("tinc", "main", "confdir")     or "/etc/tinc/vpn",
-		config_file = UCI:get("tinc", "main", "config_file") or "/etc/tinc/config.toml",
-		enabled     = UCI:get("tinc", "main", "enabled")     or "0",
+		netname     = UCI:get("luci_tinc", "main", "netname")     or "vpn",
+		confdir     = UCI:get("luci_tinc", "main", "confdir")     or "/etc/tinc/vpn",
+		config_file = UCI:get("luci_tinc", "main", "config_file") or "/etc/tinc/config.toml",
+		enabled     = UCI:get("luci_tinc", "main", "enabled")     or "0",
 	}
 end
 
@@ -49,8 +49,8 @@ function action_start()
 
 	-- First run: materialize the single-file config if it exists.
 	if not nixio.fs.stat(s.confdir) and s.config_file and nixio.fs.stat(s.config_file) then
-		util.exec("/usr/bin/tinc", "-c", s.confdir, "-n", s.netname, "up",
-			"--config", s.config_file, "--no-start")
+		util.exec("/usr/sbin/tinc -c '" .. s.confdir .. "' -n " .. s.netname ..
+			" up --config '" .. s.config_file .. "' --no-start")
 	end
 
 	if not nixio.fs.stat(s.confdir) then
@@ -72,11 +72,11 @@ end
 function action_save()
 	local s = settings()
 
-	UCI:set("tinc", "main", "netname",     luci.http.formvalue("netname") or s.netname)
-	UCI:set("tinc", "main", "confdir",     luci.http.formvalue("confdir") or s.confdir)
-	UCI:set("tinc", "main", "config_file", luci.http.formvalue("config_file") or s.config_file)
-	UCI:set("tinc", "main", "enabled",     luci.http.formvalue("enabled") or "0")
-	UCI:commit("tinc")
+	UCI:set("luci_tinc", "main", "netname",     luci.http.formvalue("netname") or s.netname)
+	UCI:set("luci_tinc", "main", "confdir",     luci.http.formvalue("confdir") or s.confdir)
+	UCI:set("luci_tinc", "main", "config_file", luci.http.formvalue("config_file") or s.config_file)
+	UCI:set("luci_tinc", "main", "enabled",     luci.http.formvalue("enabled") or "0")
+	UCI:commit("luci_tinc")
 
 	-- Also write the single-file config body when provided.
 	local body = luci.http.formvalue("config_body")
@@ -101,7 +101,7 @@ end
 function nodes()
 	local s = settings()
 	local out = {}
-	local text = util.exec("/usr/bin/tinc", "-c", s.confdir, "dump", "nodes")
+	local text = util.exec("/usr/sbin/tinc -c '" .. s.confdir .. "' dump nodes")
 	if not text or text == "" then
 		return out
 	end
@@ -141,7 +141,7 @@ end
 function subnets()
 	local s = settings()
 	local out = {}
-	local text = util.exec("/usr/bin/tinc", "-c", s.confdir, "dump", "subnets")
+	local text = util.exec("/usr/sbin/tinc -c '" .. s.confdir .. "' dump subnets")
 	if not text or text == "" then
 		return out
 	end

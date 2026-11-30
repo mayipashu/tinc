@@ -36,7 +36,7 @@ define Package/luci-app-tinc/install
 	$(INSTALL_BIN) ./root/etc/init.d/tinc $(1)/etc/init.d/tinc
 
 	$(INSTALL_DIR) $(1)/etc/config
-	$(INSTALL_DATA) ./root/etc/config/tinc $(1)/etc/config/tinc
+	$(INSTALL_DATA) ./root/etc/config/luci_tinc $(1)/etc/config/luci_tinc
 
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/controller
 	$(INSTALL_DATA) ./luasrc/controller/tinc.lua $(1)/usr/lib/lua/luci/controller/tinc.lua

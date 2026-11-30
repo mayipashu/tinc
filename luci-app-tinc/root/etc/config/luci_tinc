@@ -1,4 +1,4 @@
-config tinc 'main'
+config luci_tinc 'main'
 	option enabled '0'
 	option netname 'vpn'
 	option confdir '/etc/tinc/vpn'
