@@ -70,12 +70,13 @@ generate_config() {
 			echo "URL = $u"
 		done
 
-		# 高级：网卡名/类型/桥接
+		# 高级：网卡名/类型/MAC/桥接
 		if uci -q get luci_tinc.main.iface | grep -q .; then
 			echo ""
 			echo "[interface]"
 			echo "Name = $(uci -q get luci_tinc.main.iface)"
 			uci -q get luci_tinc.main.type | grep -q . && echo "Type = $(uci -q get luci_tinc.main.type)"
+			uci -q get luci_tinc.main.mac | grep -q . && echo "MAC = $(uci -q get luci_tinc.main.mac)"
 			uci -q get luci_tinc.main.bridge | grep -q . && echo "Bridge = $(uci -q get luci_tinc.main.bridge)"
 		fi
 

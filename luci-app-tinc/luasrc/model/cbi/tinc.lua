@@ -30,6 +30,11 @@ addr = s:taboption("general", Value, "address", "VPN 地址",
 addr.placeholder = "10.9.0.1/24"
 addr.datatype = "cidr4"
 
+iface = s:taboption("general", Value, "iface", "接口名称",
+	"VPN 网卡的名字，默认 tinc。多实例时改这里避免冲突。")
+iface.placeholder = "tinc"
+iface.datatype = "and(maxlength(15))"
+
 mode = s:taboption("general", ListValue, "mode", "运行模式",
 	"router = 三层路由（各自网段互相路由，推荐）<br>switch = 二层交换（像一根网线，全网同一广播域）<br>hub = 广播模式（最原始）")
 mode.default = "router"
@@ -87,16 +92,16 @@ mtu = s:taboption("advanced", Value, "mtu", "MTU",
 mtu.placeholder = "1400"
 mtu.datatype = "range(576,9000)"
 
-iface = s:taboption("advanced", Value, "iface", "网卡名称",
-	"自定义 VPN 网卡名，默认 tinc。多实例时改这里避免冲突。")
-iface.placeholder = "tinc"
-iface.datatype = "and(maxlength(15))"
-
 iftype = s:taboption("advanced", ListValue, "type", "网卡类型",
 	"tap = 二层交换（switch 模式用）<br>tun = 三层路由（router 模式用）<br>留空则按运行模式自动选择。")
 iftype:value("", "自动")
 iftype:value("tap", "tap（二层）")
 iftype:value("tun", "tun（三层）")
+
+mac = s:taboption("advanced", Value, "mac", "MAC 地址",
+	"固定 VPN 网卡的 MAC 地址。留空则每次启动随机生成（交换模式下对端需清 ARP 缓存）。")
+mac.placeholder = "02:00:00:00:00:01"
+mac.datatype = "macaddr"
 
 bridge = s:taboption("advanced", Value, "bridge", "桥接接口",
 	"交换模式下，把 VPN 网卡桥接进这个接口（如 br-lan），与局域网同二层。")
