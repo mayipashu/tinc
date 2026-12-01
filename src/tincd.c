@@ -229,8 +229,12 @@ static bool parse_options(int argc, char **argv) {
 			use_syslog = true;
 			break;
 
-		case OPT_OPTION:
-			cfg = parse_config_line(optarg, NULL, ++lineno);
+		case OPT_OPTION: {
+			/* Copy first: parse_config_line edits the string in place,
+			 * which would otherwise mangle our argv (and `ps` output). */
+			char *opt = xstrdup(optarg);
+			cfg = parse_config_line(opt, NULL, ++lineno);
+			free(opt);
 
 			if(!cfg) {
 				goto exit_fail;
@@ -238,6 +242,7 @@ static bool parse_options(int argc, char **argv) {
 
 			list_insert_tail(&cmdline_conf, cfg);
 			break;
+		}
 
 #ifdef HAVE_WINDOWS
 

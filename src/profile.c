@@ -53,6 +53,7 @@ void profile_free(profile_t *profile) {
 	free(profile->address);
 	free(profile->mac);
 	free(profile->subnets);
+	free(profile->user);
 	free(profile->type);
 	free(profile->iface);
 	free(profile->bridge);
@@ -313,6 +314,9 @@ profile_t *profile_load(const char *filename, char **err) {
 			} else if(!strcasecmp(p, "MTU")) {
 				profile->mtu = atoi(v);
 				free(v);
+			} else if(!strcasecmp(p, "User")) {
+				free(profile->user);
+				profile->user = v;
 			} else {
 				known = false;
 			}
@@ -742,6 +746,7 @@ int profile_up(const char *filename, bool start, bool force) {
 	opts.advertise_interval = profile->advertise_interval;
 	opts.tcponly = profile->tcponly;
 	opts.route_subnets = profile->route_subnets;
+	opts.user = profile->user;
 	opts.start = start;
 	opts.force = force;
 
@@ -775,7 +780,7 @@ int profile_up(const char *filename, bool start, bool force) {
 			result = 0;
 
 			if(start) {
-				result = oneline_start_daemon(force);
+				result = oneline_start_daemon(&opts, profile->port, force);
 			}
 		}
 	}

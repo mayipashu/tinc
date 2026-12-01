@@ -49,6 +49,7 @@ typedef struct up_options_t {
 	int advertise_interval;         /* rescan period, 0 for the default */
 	bool tcponly;                   /* carry data over the meta (TCP) link */
 	bool route_subnets;             /* install kernel routes for learned subnets */
+	const char *user;               /* run tincd as this user (drop privileges) */
 } up_options_t;
 
 /* Steps, exposed so profile.c can reuse them. */
@@ -57,7 +58,7 @@ extern bool oneline_write_config(const up_options_t *opts, const char *port,
 extern bool oneline_ensure_keys(const char *name);
 extern bool oneline_write_subnets(const up_options_t *opts);
 extern bool oneline_write_scripts(const up_options_t *opts);
-extern int oneline_start_daemon(bool force);
+extern int oneline_start_daemon(const up_options_t *opts, const char *port, bool force);
 
 /* Implements `tinc up [options] DISCOVERY-URL...`. */
 extern int cmd_up(int argc, char *argv[]);

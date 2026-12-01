@@ -51,7 +51,7 @@
 
 #ifndef HAVE_WINDOWS
 
-static int run(char *const argv[]) {
+static int run(const char *const argv[]) {
 	pid_t pid = fork();
 
 	if(pid < 0) {
@@ -60,7 +60,7 @@ static int run(char *const argv[]) {
 	}
 
 	if(!pid) {
-		execvp(argv[0], argv);
+		execvp(argv[0], (char *const *)argv);
 		fprintf(stderr, "Could not execute %s: %s\n", argv[0], strerror(errno));
 		_exit(127);
 	}
@@ -592,6 +592,7 @@ static void usage_up(void) {
 	        "      --mode MODE        switch (default), hub or router\n"
 	        "      --no-start         Only write the configuration, do not start tincd\n"
 	        "      --secret PASS      Shared network password (NetworkSecret)\n"
+	        "      --user USER        Run tincd as USER (drop privileges)\n"
 	        "      --record           Print our discovery record and exit\n"
 	        "\n"
 	        "DISCOVERY-URL is one of:\n"
@@ -622,6 +623,7 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 		{"record",    no_argument,       NULL, 1008},
 		{"config",    required_argument, NULL, 1009},
 		{"secret",    required_argument, NULL, 1010},
+		{"user",      required_argument, NULL, 1011},
 		{"help",      no_argument,       NULL, 'h'},
 		{NULL, 0, NULL, 0},
 	};
@@ -678,6 +680,10 @@ static int parse_up_options(int argc, char *argv[], up_options_t *opts) {
 
 		case 1010:
 			opts->secret = optarg;
+			break;
+
+		case 1011:
+			opts->user = optarg;
 			break;
 
 		case 'h':
@@ -744,7 +750,7 @@ bool oneline_write_scripts(const up_options_t *opts) {
 	return oneline_write_tinc_up(opts) && oneline_write_tinc_down(opts);
 }
 
-int oneline_start_daemon(bool force) {
+int oneline_start_daemon(const up_options_t *opts, const char *port, bool force) {
 	char *tincd = NULL;
 
 	if(program_name && strchr(program_name, '/')) {
@@ -754,21 +760,77 @@ int oneline_start_daemon(bool force) {
 		tincd = xstrdup("tincd");
 	}
 
-	static char dash_c[] = "-c";
-	static char dash_d[] = "-d";
-	static char one[] = "1";
-
 	(void)force;
 
-	/* No -D here: tincd daemonizes itself, so `tinc up` returns immediately. */
-	char *args[] = {
-		tincd,
-		dash_c, (char *)confbase,
-		dash_d, one,
-		NULL,
-	};
+	/* Build the tincd command line.  Besides -c/-d, pass the profile as
+	 * -o KEY=VALUE overrides so `ps` shows the running configuration: the
+	 * single-file config is "translated" into command-line arguments. */
+	const char *argv[64];
+	int argc = 0;
 
-	int status = run(args);
+	argv[argc++] = tincd;
+	argv[argc++] = "-c";
+	argv[argc++] = confbase;
+	argv[argc++] = "-d";
+	argv[argc++] = "1";
+
+	static char o_name[256];
+	static char o_address[128];
+	static char o_mode[64];
+	static char o_port[32];
+	static char o_secret[256];
+	static char o_iface[128];
+
+	if(opts && opts->name) {
+		snprintf(o_name, sizeof o_name, "Name=%s", opts->name);
+		argv[argc++] = "-o"; argv[argc++] = o_name;
+	}
+
+	if(opts && opts->ipv4) {
+		snprintf(o_address, sizeof o_address, "Address=%s/%s",
+		         opts->ipv4, opts->prefix ? opts->prefix : "24");
+		argv[argc++] = "-o"; argv[argc++] = o_address;
+	}
+
+	if(opts && opts->mode) {
+		snprintf(o_mode, sizeof o_mode, "Mode=%s", opts->mode);
+		argv[argc++] = "-o"; argv[argc++] = o_mode;
+	}
+
+	if(port && *port) {
+		snprintf(o_port, sizeof o_port, "Port=%s", port);
+		argv[argc++] = "-o"; argv[argc++] = o_port;
+	}
+
+	if(opts && opts->secret) {
+		snprintf(o_secret, sizeof o_secret, "NetworkSecret=%s", opts->secret);
+		argv[argc++] = "-o"; argv[argc++] = o_secret;
+	}
+
+	if(opts && opts->tcponly) {
+		argv[argc++] = "-o"; argv[argc++] = "TCPOnly=yes";
+	}
+
+	if(opts && opts->advertise_routes) {
+		argv[argc++] = "-o"; argv[argc++] = "AdvertiseRoutes=yes";
+	}
+
+	if(opts && opts->route_subnets) {
+		argv[argc++] = "-o"; argv[argc++] = "RouteSubnets=yes";
+	}
+
+	if(opts && opts->iface) {
+		snprintf(o_iface, sizeof o_iface, "Interface=%s", opts->iface);
+		argv[argc++] = "-o"; argv[argc++] = o_iface;
+	}
+
+	if(opts && opts->user) {
+		argv[argc++] = "-U"; argv[argc++] = (char *)opts->user;
+	}
+
+	argv[argc] = NULL;
+
+	int status = run(argv);
 	free(tincd);
 	return status;
 }
@@ -832,31 +894,9 @@ int cmd_up(int argc, char *argv[]) {
 		return 0;
 	}
 
-	/* Start tincd with the same configuration directory. */
-	char *tincd = NULL;
-
-	if(program_name && strchr(program_name, '/')) {
-		char *slash = strrchr(program_name, '/');
-		xasprintf(&tincd, "%.*stincd", (int)(slash - program_name) + 1, program_name);
-	} else {
-		tincd = xstrdup("tincd");
-	}
-
-	static char dash_c[] = "-c";
-	static char dash_d[] = "-d";
-	static char one[] = "1";
-
-	/* No -D here: tincd daemonizes itself, so `tinc up` returns immediately. */
-	char *args[] = {
-		tincd,
-		dash_c, (char *)confbase,
-		dash_d, one,
-		NULL,
-	};
-
-	int status = run(args);
-	free(tincd);
-	return status;
+	/* Start tincd with the same configuration directory, passing the
+	 * options as -o KEY=VALUE arguments so `ps` shows them. */
+	return oneline_start_daemon(&opts, NULL, opts.force);
 }
 
 int cmd_down(int argc, char *argv[]) {

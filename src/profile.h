@@ -78,6 +78,7 @@ typedef struct profile_t {
 	char *mac;
 	char *subnets;          /* extra "Subnet = ..." values, newline separated */
 	int mtu;
+	char *user;             /* run tincd as this user (drop privileges) */
 
 	/* [interface] */
 	char *type;             /* tap (default), tun, ... */
