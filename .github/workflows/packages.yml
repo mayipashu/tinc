@@ -21,9 +21,10 @@ jobs:
           python3 packaging/build-packages.py dist
           ls -la dist/
 
-      - name: Verify ipk structure
+      - name: Verify package structure
         run: |
-          ar t dist/luci-app-tinc_*_all.ipk
+          tar tzf dist/luci-app-tinc_*_all.ipk
+          file dist/luci-app-tinc_*_all.apk
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
