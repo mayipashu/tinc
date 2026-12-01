@@ -30,13 +30,13 @@ ARCH = "all"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "luci-app-tinc")
 
-# Install layout inside the package.  The init.d script is intentionally
-# NOT shipped: the official `tinc` package already owns /etc/init.d/tinc.
+# Install layout inside the package.
 FILES = [
     ("luasrc/controller/tinc.lua", "usr/lib/lua/luci/controller/tinc.lua", 0o644),
+    ("luasrc/model/cbi/tinc.lua", "usr/lib/lua/luci/model/cbi/tinc.lua", 0o644),
     ("luasrc/view/tinc/overview.htm", "usr/lib/lua/luci/view/tinc/overview.htm", 0o644),
-    ("luasrc/view/tinc/config.htm", "usr/lib/lua/luci/view/tinc/config.htm", 0o644),
     ("root/etc/config/luci_tinc", "etc/config/luci_tinc", 0o644),
+    ("root/etc/init.d/tinc", "etc/init.d/tinc", 0o755),
 ]
 
 PKGINFO = (
@@ -131,7 +131,17 @@ def build_ipk(outdir):
     out_b = io.BytesIO()
     out_b.write(b"!<arch>\n")
     for name, payload in members:
-        hdr = f"{name:<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(payload):<10}`\n".encode()
+        # GNU ar header: name/ (slash-suffixed), decimal mtime/uid/gid/size,
+        # octal mode without the leading '100', terminated by "`\n".
+        hdr = (
+            (name + "/").ljust(16) +
+            "0".ljust(12) +
+            "0".ljust(6) +
+            "0".ljust(6) +
+            "644".ljust(8) +
+            str(len(payload)).ljust(10) +
+            "`\n"
+        ).encode()
         out_b.write(hdr)
         out_b.write(payload)
         if len(payload) % 2:
