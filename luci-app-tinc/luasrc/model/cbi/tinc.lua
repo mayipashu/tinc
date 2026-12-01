@@ -56,6 +56,7 @@ secret.datatype = "and(maxlength(128))"
 tcponly = s:taboption("general", Flag, "tcponly", "只走 TCP",
 	"开启后控制面和数据面都复用同一条 TCP 连接，只需放行一个 TCP 端口。<br>适合端口受限 / STUN 穿透场景。大流量建议关闭（走 UDP 更优）。")
 tcponly.default = "1"
+tcponly.rmempty = false
 
 advert = s:taboption("general", Flag, "advertise_routes", "通告本机网段",
 	"自动把本机接口上的网段（如局域网 192.168.1.0/24）通告给全网，对端自动学到路由。")

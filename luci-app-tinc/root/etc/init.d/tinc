@@ -38,7 +38,11 @@ generate_config() {
 		echo "Mode = $(uci -q get luci_tinc.main.mode || echo router)"
 		echo "Port = $(uci -q get luci_tinc.main.port || echo 65535)"
 		uci -q get luci_tinc.main.secret | grep -q . && echo "Secret = $(uci -q get luci_tinc.main.secret)"
-		[ "$(uci -q get luci_tinc.main.tcponly)" = "1" ] && echo "TCPOnly = yes"
+		# TCPOnly 默认开启：只有明确设为 0 才关闭（网页保存偶尔会清空该选项，
+		# 多 NAT 环境下 UDP 数据面不稳定，默认走 TCP 更稳）
+		if [ "$(uci -q get luci_tinc.main.tcponly)" != "0" ]; then
+			echo "TCPOnly = yes"
+		fi
 
 		if [ "$(uci -q get luci_tinc.main.advertise_routes)" = "1" ]; then
 			echo "AdvertiseRoutes = yes"
