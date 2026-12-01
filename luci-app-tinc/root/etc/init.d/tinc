@@ -126,7 +126,7 @@ start_service() {
 	}
 
 	procd_open_instance tinc
-	procd_set_param command "$TINCD_BIN" -c "$CONFDIR" -d
+	procd_set_param command "$TINCD_BIN" -c "$CONFDIR" -D -d 1
 	procd_set_param respawn
 	procd_set_param file "$CONFDIR/tinc.conf"
 	procd_close_instance
