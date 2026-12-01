@@ -572,7 +572,9 @@ static bool profile_strbuf_add(FILE *f, const char *fmt, ...) {
 	return r >= 0;
 }
 
-/* Write hosts/<name> for every peer described in the profile. */
+/* Write hosts/<name> for every peer described in the profile, preserving
+ * any keys (Ed25519PublicKey + RSA block) the daemon learned at runtime so
+ * re-materializing does not break the data plane. */
 static bool profile_write_peers(const profile_t *profile) {
 	for list_each(profile_peer_t, p, &profile->peers) {
 		if(!p->name || !check_id(p->name)) {
@@ -587,31 +589,97 @@ static bool profile_write_peers(const profile_t *profile) {
 		char fname[PATH_MAX];
 		snprintf(fname, sizeof(fname), "%s" SLASH "hosts" SLASH "%s", confbase, p->name);
 
-		FILE *f = fopen(fname, "w");
+		char tmpname[PATH_MAX];
+		snprintf(tmpname, sizeof(tmpname), "%s.tmp", fname);
+
+		FILE *old = fopen(fname, "r");
+		FILE *f = fopen(tmpname, "w");
 
 		if(!f) {
-			fprintf(stderr, "Could not write %s: %s\n", fname, strerror(errno));
+			if(old) {
+				fclose(old);
+			}
+
+			fprintf(stderr, "Could not write %s: %s\n", tmpname, strerror(errno));
 			return false;
 		}
 
-		/* "address:port", "address port" and "address" are all accepted. */
-		char *address = xstrdup(p->address);
-		char *port = NULL;
-		char *colon = strrchr(address, ':');
+		/* Copy the old file, dropping Address/Subnet lines (rewritten below)
+		 * and dropping an Ed25519PublicKey only when the profile now carries
+		 * its own key.  RSA blocks are always kept. */
+		bool in_rsa = false;
 
-		if(colon && !strchr(colon + 1, ':')) {
-			*colon++ = 0;
-			port = colon;
-		} else {
-			char *space = strchr(address, ' ');
+		if(old) {
+			char line[1024];
 
-			if(space) {
-				*space++ = 0;
-				port = space;
+			while(fgets(line, sizeof line, old)) {
+				if(strstr(line, "-----BEGIN")) {
+					in_rsa = true;
+				}
+
+				if(in_rsa) {
+					fputs(line, f);
+
+					if(strstr(line, "-----END")) {
+						in_rsa = false;
+					}
+
+					continue;
+				}
+
+				if(!strncasecmp(line, "Ed25519PublicKey", 16)) {
+					if(!p->key) {
+						fputs(line, f);
+					}
+
+					continue;
+				}
+
+				if(!strncasecmp(line, "Address", 7)) {
+					if(!p->address) {
+						fputs(line, f);
+					}
+
+					continue;
+				}
+
+				if(!strncasecmp(line, "Subnet", 6)) {
+					if(!p->subnets) {
+						fputs(line, f);
+					}
+
+					continue;
+				}
+
+				fputs(line, f);
 			}
+
+			fclose(old);
 		}
 
-		profile_strbuf_add(f, "Address = %s %s\n", address, port && *port ? port : (p->port && *p->port ? p->port : profile->port));
+		/* Rewrite Address from the profile ("address:port", "address port"
+		 * and "address" are all accepted). */
+		if(p->address) {
+			char *address = xstrdup(p->address);
+			char *port = NULL;
+			char *colon = strrchr(address, ':');
+
+			if(colon && !strchr(colon + 1, ':')) {
+				*colon++ = 0;
+				port = colon;
+			} else {
+				char *space = strchr(address, ' ');
+
+				if(space) {
+					*space++ = 0;
+					port = space;
+				}
+			}
+
+			profile_strbuf_add(f, "Address = %s %s\n", address,
+				port && *port ? port : (p->port && *p->port ? p->port : profile->port));
+			free(address);
+		}
 
 		if(p->key) {
 			profile_strbuf_add(f, "Ed25519PublicKey = %s\n", p->key);
@@ -631,7 +699,12 @@ static bool profile_write_peers(const profile_t *profile) {
 		}
 
 		fclose(f);
-		free(address);
+
+		if(rename(tmpname, fname)) {
+			fprintf(stderr, "Could not rename %s to %s: %s\n", tmpname, fname, strerror(errno));
+			unlink(tmpname);
+			return false;
+		}
 	}
 
 	return true;

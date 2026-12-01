@@ -114,9 +114,9 @@ start_service() {
 	# 生成单文件配置（config.toml）
 	generate_config
 
-	# 首次启动（配置目录不存在）才物化；之后复用已有密钥和 hosts，
-	# 避免每次重启都重写对端 host 文件、丢失已学到的 RSA 公钥。
-	if [ ! -d "$CONFDIR" ] && [ -x "$TINC_BIN" ] && "$TINC_BIN" up --help >/dev/null 2>&1; then
+	# 每次都物化：profile_write_peers 会保留已学到的密钥，只刷新
+	# Address/Subnet，所以地址改动生效且不破坏数据面。
+	if [ -x "$TINC_BIN" ] && "$TINC_BIN" up --help >/dev/null 2>&1; then
 		"$TINC_BIN" -c "$CONFDIR" -n "$NETNAME" up --config "$CONFIG_FILE" --no-start \
 			>/dev/null 2>&1
 	fi
