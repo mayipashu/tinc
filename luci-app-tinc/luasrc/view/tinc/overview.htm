@@ -10,8 +10,8 @@ local s = tinc.settings()
 
 <h2 name="content"><%:tinc 组网%></h2>
 
-<% if error then %>
-<div class="alert-message error"><%=pcdata(error)%></div>
+<% if errmsg then %>
+<div class="alert-message error"><%=pcdata(errmsg)%></div>
 <% end %>
 
 <div class="cbi-map">

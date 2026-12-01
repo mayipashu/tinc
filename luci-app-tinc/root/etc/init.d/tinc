@@ -114,8 +114,8 @@ start_service() {
 	# 生成单文件配置（config.toml）
 	generate_config
 
-	# 若 tinc 支持 up 命令（fork 版），用它把 config.toml 物化成配置目录
-	if [ ! -d "$CONFDIR" ] && [ -x "$TINC_BIN" ] && "$TINC_BIN" up --help >/dev/null 2>&1; then
+	# 每次都物化（复用已有密钥，刷新 tinc.conf/hosts），保证界面改动生效
+	if [ -x "$TINC_BIN" ] && "$TINC_BIN" up --help >/dev/null 2>&1; then
 		"$TINC_BIN" -c "$CONFDIR" -n "$NETNAME" up --config "$CONFIG_FILE" --no-start \
 			>/dev/null 2>&1
 	fi
@@ -142,7 +142,11 @@ stop_service() {
 		"$TINC_BIN" -c "$CONFDIR" -n "$NETNAME" down >/dev/null 2>&1
 	fi
 
+	# 兜底：确保 tincd 真正退出（rc.common 随后会调 procd_kill 停实例，
+	# 这里只是先把它杀掉，避免 respawn 竞态）
 	pidof "$TINCD_BIN" >/dev/null 2>&1 && killall "$TINCD_BIN" 2>/dev/null
+	sleep 1
+	pidof "$TINCD_BIN" >/dev/null 2>&1 && killall -9 "$TINCD_BIN" 2>/dev/null
 }
 
 service_triggers() {

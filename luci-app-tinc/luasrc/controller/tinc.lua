@@ -48,7 +48,7 @@ function action_start()
 
 	if not nixio.fs.stat(s.confdir) then
 		luci.template.render("tinc/overview", {
-			error = "配置目录不存在: " .. s.confdir .. "，请先在「配置」页填写并保存，或提供单文件配置。"
+			errmsg = "配置目录不存在: " .. s.confdir .. "，请先在「配置」页填写并保存，或提供单文件配置。"
 		})
 		return
 	end
