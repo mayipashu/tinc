@@ -22,6 +22,7 @@ import io
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 VERSION = "1.0-r1"
@@ -57,6 +58,7 @@ CONTROL = (
     "Maintainer: tinc-one <tinc@example.com>\n"
     "License: GPL-2.0\n"
     "Depends: tinc, luci-base\n"
+    "Replaces: tinc\n"
     "Description: LuCI support for tinc VPN - web UI to control the tinc mesh VPN daemon\n"
 )
 
@@ -106,47 +108,68 @@ def stage_files(dest):
 
 
 def build_ipk(outdir):
+    """OpenWrt (opkg) ipk = gzip(tar(./debian-binary, ./control.tar.gz, ./data.tar.gz)).
+
+    OpenWrt <= 21.02 opkg expects this outer tar.gz layout (not an ar archive,
+    which is the newer .deb-style format).
+    """
     d = tempfile.mkdtemp()
     data = os.path.join(d, "data")
     ctrl = os.path.join(d, "control")
     os.makedirs(ctrl)
     stage_files(data)
 
-    open(os.path.join(d, "debian-binary"), "w").write("2.0\n")
     open(os.path.join(ctrl, "control"), "w").write(CONTROL)
-    subprocess.run(["tar", "czf", os.path.join(d, "control.tar.gz"),
-                    "-C", ctrl, "./control"], check=True)
-    subprocess.run(["tar", "czf", os.path.join(d, "data.tar.gz"),
-                    "-C", data, "."], check=True)
 
-    with open(os.path.join(d, "debian-binary"), "rb") as f:
-        deb = f.read()
-    with open(os.path.join(d, "control.tar.gz"), "rb") as f:
-        ct = f.read()
-    with open(os.path.join(d, "data.tar.gz"), "rb") as f:
-        dt = f.read()
+    def _tgz(paths):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as t:
+            for full, arc in paths:
+                if arc.endswith("/") or os.path.isdir(full):
+                    info = tarfile.TarInfo(arc)
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = ""
+                    info.mtime = 0
+                    t.addfile(info)
+                else:
+                    info = t.gettarinfo(full, arcname=arc)
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = ""
+                    info.mtime = 0
+                    with open(full, "rb") as f:
+                        t.addfile(info, f)
+        return buf.getvalue()
+
+    ct = _tgz([(os.path.join(ctrl, "control"), "./control")])
+
+    data_files = []
+    for root, dirs, files in os.walk(data):
+        dirs.sort()
+        files.sort()
+        for name in dirs:
+            full = os.path.join(root, name)
+            data_files.append((full, os.path.relpath(full, data) + "/"))
+        for name in files:
+            full = os.path.join(root, name)
+            data_files.append((full, os.path.relpath(full, data)))
+    dt = _tgz(data_files)
+
+    deb = b"2.0\n"
 
     out = os.path.join(outdir, f"luci-app-tinc_{VERSION}_{ARCH}.ipk")
-    members = [("debian-binary", deb), ("control.tar.gz", ct), ("data.tar.gz", dt)]
-    out_b = io.BytesIO()
-    out_b.write(b"!<arch>\n")
-    for name, payload in members:
-        # GNU ar header: name/ (slash-suffixed), decimal mtime/uid/gid/size,
-        # octal mode without the leading '100', terminated by "`\n".
-        hdr = (
-            (name + "/").ljust(16) +
-            "0".ljust(12) +
-            "0".ljust(6) +
-            "0".ljust(6) +
-            "644".ljust(8) +
-            str(len(payload)).ljust(10) +
-            "`\n"
-        ).encode()
-        out_b.write(hdr)
-        out_b.write(payload)
-        if len(payload) % 2:
-            out_b.write(b"\n")
-    open(out, "wb").write(out_b.getvalue())
+    with tarfile.open(out, "w:gz", format=tarfile.USTAR_FORMAT) as t:
+        for name, blob in (("./debian-binary", deb),
+                           ("./control.tar.gz", ct),
+                           ("./data.tar.gz", dt)):
+            info = tarfile.TarInfo(name)
+            info.size = len(blob)
+            info.mode = 0o644
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mtime = 0
+            t.addfile(info, io.BytesIO(blob))
     return out
 
 
