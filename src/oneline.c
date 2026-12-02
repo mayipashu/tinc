@@ -414,7 +414,10 @@ bool oneline_write_config(const up_options_t *opts, const char *port,
 		fprintf(f, "TCPOnly = yes\n");
 	}
 
-	fprintf(f, "PingInterval = 30\n");
+	/* Fast failure detection: PING every 10s, drop a link 5s after a missed
+	 * PONG, so a dead direct link is quickly replaced by a relayed path. */
+	fprintf(f, "PingInterval = 10\n");
+	fprintf(f, "PingTimeout = 5\n");
 	fprintf(f, "MaxTimeout = 60\n");
 
 	/*
