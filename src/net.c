@@ -227,6 +227,17 @@ static void timeout_handler(void *data) {
 			continue;
 		}
 
+		// One-way failure detection: if we sent a PING and the peer didn't
+		// answer within pingtimeout, drop the link even when traffic still
+		// arrives from the peer (e.g. a TCPOnly link where only our own
+		// direction is filtered).  Otherwise the link looks alive forever.
+		if(c->status.pinged && c->last_ping_sent + pingtimeout <= now.tv_sec) {
+			logger(DEBUG_CONNECTIONS, LOG_INFO, "%s (%s) didn't respond to PING in %ld seconds (one-way failure)",
+			       c->name, c->hostname, (long)(now.tv_sec - c->last_ping_sent));
+			terminate_connection(c, c->edge);
+			continue;
+		}
+
 		// Bail out early if we haven't reached the ping timeout for this node yet
 		if(c->last_ping_time + pingtimeout > now.tv_sec) {
 			continue;

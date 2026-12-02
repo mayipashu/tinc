@@ -122,6 +122,7 @@ typedef struct connection_t {
 	int allow_request;              /* defined if there's only one request possible */
 
 	time_t last_ping_time;          /* last time we saw some activity from the other end or pinged them */
+	time_t last_ping_sent;          /* last time we sent a PING (for one-way failure detection) */
 
 	splay_tree_t *config_tree;      /* Pointer to configuration tree belonging to him */
 } connection_t;
