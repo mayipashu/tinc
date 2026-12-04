@@ -53,7 +53,7 @@
 #define STATIC_ASSERT(check, msg)
 #endif
 
-#ifdef HAVE_ATTR_PACKED
+#if defined(HAVE_ATTR_PACKED) || defined(__GNUC__)
 #define PACKED(...) __VA_ARGS__ __attribute__((__packed__))
 #else
 #ifdef _MSC_VER
