@@ -1,0 +1,22 @@
+{
+	"luci-app-tinc": {
+		"description": "Grant access to the tinc LuCI application",
+		"read": {
+			"uci": [ "luci_tinc" ],
+			"file": {
+				"/usr/sbin/tinc": [ "exec" ],
+				"/usr/bin/tinc": [ "exec" ],
+				"/etc/tinc/*": [ "read" ]
+			}
+		},
+		"write": {
+			"uci": [ "luci_tinc" ],
+			"file": {
+				"/usr/sbin/tinc": [ "exec" ],
+				"/usr/bin/tinc": [ "exec" ],
+				"/etc/init.d/tinc": [ "exec" ],
+				"/etc/tinc/*": [ "write" ]
+			}
+		}
+	}
+}

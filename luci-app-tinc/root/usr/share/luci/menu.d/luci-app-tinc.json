@@ -1,0 +1,59 @@
+{
+	"admin/services/tinc": {
+		"title": "Tinc 组网",
+		"order": 40,
+		"action": {
+			"type": "alias",
+			"path": "admin/services/tinc/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-tinc" ]
+		}
+	},
+	"admin/services/tinc/overview": {
+		"title": "状态总览",
+		"order": 10,
+		"action": {
+			"type": "template",
+			"path": "tinc/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-tinc" ]
+		}
+	},
+	"admin/services/tinc/config": {
+		"title": "配置",
+		"order": 20,
+		"action": {
+			"type": "cbi",
+			"path": "tinc"
+		},
+		"depends": {
+			"acl": [ "luci-app-tinc" ]
+		}
+	},
+	"admin/services/tinc/start": {
+		"title": "启动",
+		"order": 30,
+		"action": {
+			"type": "call",
+			"module": "luci.controller.tinc",
+			"function": "action_start"
+		},
+		"depends": {
+			"acl": [ "luci-app-tinc" ]
+		}
+	},
+	"admin/services/tinc/stop": {
+		"title": "停止",
+		"order": 31,
+		"action": {
+			"type": "call",
+			"module": "luci.controller.tinc",
+			"function": "action_stop"
+		},
+		"depends": {
+			"acl": [ "luci-app-tinc" ]
+		}
+	}
+}

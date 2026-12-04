@@ -56,3 +56,6 @@ heaptrack.*
 /subprojects/*
 !/subprojects/*.wrap
 __pycache__
+
+# 手工打包产物（packaging/build-packages.py 生成）
+/packaging/dist/

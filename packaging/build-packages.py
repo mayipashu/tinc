@@ -25,7 +25,7 @@ import sys
 import tarfile
 import tempfile
 
-VERSION = "1.0-r1"
+VERSION = "1.0-r2"
 ARCH = "all"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,30 +37,46 @@ FILES = [
     ("luasrc/model/cbi/tinc.lua", "usr/lib/lua/luci/model/cbi/tinc.lua", 0o644),
     ("luasrc/view/tinc/overview.htm", "usr/lib/lua/luci/view/tinc/overview.htm", 0o644),
     ("root/etc/config/luci_tinc", "etc/config/luci_tinc", 0o644),
-    ("root/etc/init.d/tinc", "etc/init.d/tinc", 0o755),
+    # Deliberately NOT etc/init.d/tinc: the standard "tinc" package owns that
+    # path, and installing over it aborts the whole apk/opkg transaction.
+    ("root/etc/init.d/luci_tinc", "etc/init.d/luci_tinc", 0o755),
+    # LuCI's ucode dispatcher only builds its menu from menu.d JSON, and rpcd
+    # needs an ACL grant for the page to be accessible.  Without these two the
+    # package installs but never appears in the web interface.
+    ("root/usr/share/luci/menu.d/luci-app-tinc.json",
+     "usr/share/luci/menu.d/luci-app-tinc.json", 0o644),
+    ("root/usr/share/rpcd/acl.d/luci-app-tinc.json",
+     "usr/share/rpcd/acl.d/luci-app-tinc.json", 0o644),
 ]
 
 PKGINFO = (
     "pkgname = luci-app-tinc\n"
-    "pkgver = 1.0-r1\n"
+    "pkgver = 1.0-r2\n"
     "pkgdesc = LuCI support for tinc VPN\n"
     "arch = noarch\n"
     "license = GPL-2.0\n"
-    "depend = tinc\n"
     "depend = luci-base\n"
+    "depend = luci-compat\n"
 )
 
 CONTROL = (
     "Package: luci-app-tinc\n"
-    "Version: 1.0-r1\n"
+    "Version: 1.0-r2\n"
     "Architecture: all\n"
     "Section: luci\n"
     "Maintainer: tinc-one <tinc@example.com>\n"
     "License: GPL-2.0\n"
-    "Depends: tinc, luci-base\n"
-    "Replaces: tinc\n"
+    "Depends: luci-base (>= 19.07), luci-compat\n"
     "Description: LuCI support for tinc VPN - web UI to control the tinc mesh VPN daemon\n"
 )
+
+
+POSTINST = """#!/bin/sh
+# Refresh LuCI menu/ACL caches so the new entry shows up without a reboot.
+rm -f /tmp/luci-indexcache* 2>/dev/null
+[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1
+exit 0
+"""
 
 
 def tar_header(name, size, typeflag=b"0", mode=0o644):
@@ -98,6 +114,9 @@ def pad(buf, align=512):
     return buf + b"\0" * ((align - len(buf) % align) % align)
 
 
+MODES = {dst: mode for _src, dst, mode in FILES}
+
+
 def stage_files(dest):
     for src, dst, mode in FILES:
         full = os.path.join(dest, dst)
@@ -120,6 +139,9 @@ def build_ipk(outdir):
     stage_files(data)
 
     open(os.path.join(ctrl, "control"), "w").write(CONTROL)
+    postinst = os.path.join(ctrl, "postinst")
+    open(postinst, "w").write(POSTINST)
+    os.chmod(postinst, 0o755)
 
     def _tgz(paths):
         buf = io.BytesIO()
@@ -142,7 +164,8 @@ def build_ipk(outdir):
                         t.addfile(info, f)
         return buf.getvalue()
 
-    ct = _tgz([(os.path.join(ctrl, "control"), "./control")])
+    ct = _tgz([(os.path.join(ctrl, "control"), "./control"),
+               (os.path.join(ctrl, "postinst"), "./postinst")])
 
     data_files = []
     for root, dirs, files in os.walk(data):
@@ -199,7 +222,7 @@ def build_apk(outdir):
                    pax_record("APK-TOOLS.checksum.SHA1", sha1))
             out.write(tar_header(f"./PaxHeaders/{arc}", len(pax), b"x"))
             out.write(pad(pax))
-            out.write(tar_header(arc, len(blob), b"0", 0o755))
+            out.write(tar_header(arc, len(blob), b"0", MODES.get(arc, 0o644)))
             out.write(pad(blob))
     out.write(b"\0" * 1024)
     data_gz = gzip.compress(out.getvalue(), compresslevel=9, mtime=0)
@@ -213,6 +236,12 @@ def build_apk(outdir):
     ctrl.write(pad(pax_ctrl))
     ctrl.write(tar_header(".PKGINFO", len(pkginfo), b"0", 0o644))
     ctrl.write(pad(pkginfo.encode()))
+
+    pax_pi = pax_record("ctime", "0") + pax_record("atime", "0")
+    ctrl.write(tar_header("./PaxHeaders/.post-install", len(pax_pi), b"x"))
+    ctrl.write(pad(pax_pi))
+    ctrl.write(tar_header(".post-install", len(POSTINST), b"0", 0o755))
+    ctrl.write(pad(POSTINST.encode()))
     ctrl.write(b"\0" * 1024)
     ctrl_raw = ctrl.getvalue()
     while len(ctrl_raw) >= 512 and ctrl_raw[-512:] == b"\0" * 512:

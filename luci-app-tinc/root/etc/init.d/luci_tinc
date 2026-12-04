@@ -1,5 +1,9 @@
 #!/bin/sh /etc/rc.common
-# tinc init script for OpenWrt — generates config.toml from UCI and starts tincd
+# LuCI tinc instance init script — generates config.toml from UCI and starts tincd
+#
+# Named luci_tinc rather than tinc on purpose: the standard "tinc" package
+# already owns /etc/init.d/tinc and /etc/config/tinc, and apk/opkg refuse to
+# install a second package that ships the same path.
 
 START=80
 STOP=20
@@ -123,6 +127,11 @@ start_service() {
 	if [ -x "$TINC_BIN" ] && "$TINC_BIN" up --help >/dev/null 2>&1; then
 		"$TINC_BIN" -c "$CONFDIR" -n "$NETNAME" up --config "$CONFIG_FILE" --no-start \
 			>/dev/null 2>&1
+	fi
+
+	# 官方 tinc 包的实例如已启用，会和本实例争夺同一个 tincd，这里只给出提示
+	if [ -f /etc/config/tinc ] && grep -q "option enabled 1" /etc/config/tinc 2>/dev/null; then
+		logger -t tinc "warning: /etc/config/tinc also has an enabled instance; disable it to avoid two tincd processes"
 	fi
 
 	[ -d "$CONFDIR" ] || {

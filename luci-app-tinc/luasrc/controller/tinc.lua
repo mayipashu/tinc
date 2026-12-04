@@ -53,12 +53,12 @@ function action_start()
 		return
 	end
 
-	sys.call("/etc/init.d/tinc start")
+	sys.call("/etc/init.d/luci_tinc start")
 	luci.http.redirect(luci.dispatcher.build_url("admin/services/tinc/overview"))
 end
 
 function action_stop()
-	sys.call("/etc/init.d/tinc stop")
+	sys.call("/etc/init.d/luci_tinc stop")
 	luci.http.redirect(luci.dispatcher.build_url("admin/services/tinc/overview"))
 end
 
