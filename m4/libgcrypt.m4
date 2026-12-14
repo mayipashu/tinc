@@ -30,4 +30,8 @@ AC_DEFUN([tinc_LIBGCRYPT],
     [LIBS="-lgcrypt $LIBS"],
     [AC_MSG_ERROR([libgcrypt libraries not found.])]
   )
+
+  dnl Mirror HAVE_OPENSSL: cipher.h and digest.h select the gcrypt backend
+  dnl through #ifdef HAVE_LIBGCRYPT.
+  AC_DEFINE(HAVE_LIBGCRYPT, 1, [enable libgcrypt support])
 ])

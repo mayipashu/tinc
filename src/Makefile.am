@@ -224,38 +224,51 @@ tincd_SOURCES += vde_device.c
 endif
 
 if OPENSSL
+# The legacy-protocol front ends live in cipher.c/digest.c at the top level and
+# delegate to the backend in openssl/.  meson.build adds them whenever the
+# crypto backend is not "nolegacy"; the autotools port dropped them, so linking
+# tincd failed with undefined cipher_alloc/cipher_free/digest_alloc/digest_free.
+# openssl/log.c provides openssl_err(), which the backend files call.
 tincd_SOURCES += \
+	cipher.c digest.c \
 	openssl/cipher.c \
 	openssl/crypto.c \
 	openssl/digest.c openssl/digest.h \
+	openssl/log.c \
 	openssl/prf.c \
 	openssl/rsa.c
 tinc_SOURCES += \
+	cipher.c digest.c \
 	openssl/cipher.c \
 	openssl/crypto.c \
 	openssl/digest.c openssl/digest.h \
+	openssl/log.c \
 	openssl/prf.c \
 	openssl/rsa.c \
 	openssl/rsagen.c
 sptps_test_SOURCES += \
 	openssl/crypto.c \
 	openssl/digest.c openssl/digest.h \
+	openssl/log.c \
 	openssl/prf.c
 sptps_keypair_SOURCES += \
 	openssl/crypto.c
 sptps_speed_SOURCES += \
 	openssl/crypto.c \
 	openssl/digest.c openssl/digest.h \
+	openssl/log.c \
 	openssl/prf.c
 else
 if GCRYPT
 tincd_SOURCES += \
+	cipher.c digest.c \
 	gcrypt/cipher.c \
 	gcrypt/crypto.c \
 	gcrypt/digest.c gcrypt/digest.h \
 	gcrypt/prf.c \
 	gcrypt/rsa.c
 tinc_SOURCES += \
+	cipher.c digest.c \
 	gcrypt/cipher.c \
 	gcrypt/crypto.c \
 	gcrypt/digest.c gcrypt/digest.h \
