@@ -68,6 +68,7 @@ typedef struct discovery_source_t {
 	char *last_modified;    /* HTTP Last-Modified, ditto */
 	time_t next_poll;       /* earliest time of the next attempt */
 	int failures;           /* consecutive failures, used for backoff */
+	bool fetching;          /* an async fetch is in flight */
 	timeout_t ev;
 } discovery_source_t;
 
@@ -87,7 +88,9 @@ extern void list_setup(list_t *list, list_action_t del);
 extern void discovery_entry_free(const void *data);
 extern void discovery_entry_add_subnet(discovery_entry_t *e, const char *subnet);
 extern void discovery_parse_blob(const char *blob, const char *name_hint, list_t *entries);
-extern bool discovery_refresh(discovery_source_t *s);
+/* Start an asynchronous refresh of one source (implemented by the daemon, which
+ * is the only consumer). Returns false when nothing was started. */
+extern bool discovery_refresh_async(discovery_source_t *s);
 extern void discovery_init(void);
 
 extern list_t discovery_sources;
@@ -97,7 +100,8 @@ extern int discovery_interval;
 extern bool discovery_add(const char *url, char **err);
 extern void discovery_free_all(void);
 
-/* Fetch/refresh all sources that are due. Returns the number of sources updated. */
+/* Start a refresh for every source that is due. Returns the number started;
+ * results arrive later through the update hook. */
 extern int discovery_poll(bool force);
 
 /* Look up the peer record for a node name in the already fetched results. */

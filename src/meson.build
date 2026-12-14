@@ -151,6 +151,7 @@ src_tinc = [
 
 src_tincd = [
   'address_cache.c',
+  'asyncjob.c',
   'advertise.c',
   'autoconnect.c',
   'buffer.c',
@@ -194,7 +195,7 @@ cc_flags_tincd = cc_flags
 
 deps_common = []
 deps_tinc = []
-deps_tincd = [cc.find_library('m', required: false)]
+deps_tincd = [cc.find_library('m', required: false), dependency('threads', static: static)]
 
 if os_name != 'windows'
   src_lib_common += 'random.c'

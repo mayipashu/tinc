@@ -20,6 +20,7 @@
 #include "system.h"
 
 #include "address_cache.h"
+#include "asyncjob.h"
 #include "conf.h"
 #include "names.h"
 #include "netutl.h"
@@ -70,6 +71,160 @@ static void free_known_addresses(struct addrinfo *ai) {
 		free(aip->ai_addr);
 		free(aip);
 	}
+}
+
+
+/*
+  Resolving a host name is the one part of picking a peer address that can
+  block for seconds, so it happens on a worker thread.  Numeric addresses skip
+  that entirely: inet_pton() cannot block and keeps the common case synchronous.
+*/
+static bool host_is_numeric(const char *host) {
+	struct in_addr v4;
+	struct in6_addr v6;
+
+	if(host[0] == '[') {
+		size_t len = strlen(host);
+
+		if(len > 2 && host[len - 1] == ']') {
+			char *copy = xstrdup(host + 1);
+			copy[len - 2] = 0;
+			bool ok = inet_pton(AF_INET6, copy, &v6) == 1;
+			free(copy);
+			return ok;
+		}
+	}
+
+	return inet_pton(AF_INET, host, &v4) == 1 || inet_pton(AF_INET6, host, &v6) == 1;
+}
+
+/* Copy a getaddrinfo() result into nodes this file owns, so the cache can keep
+ * freeing them with free_known_addresses() instead of freeaddrinfo(). */
+static struct addrinfo *copy_addrinfo_list(struct addrinfo *src) {
+	struct addrinfo *ai = NULL;
+
+	for(struct addrinfo *aip = src; aip; aip = aip->ai_next) {
+		struct addrinfo *oai = ai;
+
+		ai = xzalloc(sizeof(*ai));
+		ai->ai_family = aip->ai_family;
+		ai->ai_socktype = aip->ai_socktype;
+		ai->ai_protocol = aip->ai_protocol;
+		ai->ai_addrlen = aip->ai_addrlen;
+		ai->ai_addr = xmalloc(ai->ai_addrlen);
+		memcpy(ai->ai_addr, aip->ai_addr, ai->ai_addrlen);
+		ai->ai_next = oai;
+	}
+
+	return ai;
+}
+
+
+/* Resolve a numeric address and convert the result into cache-owned nodes, so
+ * that free_known_addresses() remains the only way these lists are released. */
+static struct addrinfo *resolve_numeric(const char *address, const char *port) {
+	struct addrinfo *raw = str2addrinfo(address, port, SOCK_STREAM);
+
+	if(!raw) {
+		return NULL;
+	}
+
+	struct addrinfo *ai = copy_addrinfo_list(raw);
+	freeaddrinfo(raw);
+	return ai;
+}
+
+typedef struct addr_lookup_t {
+	address_cache_t *cache;
+	char *host;
+	char *port;
+	struct addrinfo *result;   /* filled by the worker, NULL on failure */
+} addr_lookup_t;
+
+static void addr_lookup_free(addr_lookup_t *l) {
+	free(l->host);
+	free(l->port);
+	free(l);
+}
+
+/* Runs on the worker thread: no shared state is touched. */
+static void *addr_lookup_work(void *arg) {
+	addr_lookup_t *l = arg;
+	struct addrinfo hint = {0};
+	struct addrinfo *ai = NULL;
+
+	hint.ai_family = addressfamily;
+	hint.ai_socktype = SOCK_STREAM;
+
+	if(getaddrinfo(l->host, l->port, &hint, &ai) == 0) {
+		l->result = ai;
+	}
+
+	return NULL;
+}
+
+/* Runs on the event loop. */
+static void addr_lookup_done(void *arg) {
+	addr_lookup_t *l = arg;
+	address_cache_t *cache = l->cache;
+
+	if(cache->lookup == l) {
+		cache->lookup = NULL;
+	}
+
+	if(cache->closing) {
+		/* close_address_cache() deferred the free to us. */
+		if(l->result) {
+			freeaddrinfo(l->result);
+		}
+
+		addr_lookup_free(l);
+		close_address_cache(cache);
+		return;
+	}
+
+	if(cache->lookup) {
+		/* A newer lookup replaced this one (reset_address_cache); drop it. */
+		if(l->result) {
+			freeaddrinfo(l->result);
+		}
+
+		addr_lookup_free(l);
+		return;
+	}
+
+	if(l->result && !cache->ai) {
+		cache->aip = cache->ai = copy_addrinfo_list(l->result);
+		freeaddrinfo(l->result);
+		cache->lookup_failed = false;
+	} else {
+		if(l->result) {
+			freeaddrinfo(l->result);
+		}
+
+		cache->lookup_failed = true;
+	}
+
+	addr_lookup_free(l);
+}
+
+/* Start resolving host:port in the background. Returns false when no worker
+ * was available, in which case the caller should resolve synchronously. */
+static bool addr_lookup_start(address_cache_t *cache, const char *host, const char *port) {
+	addr_lookup_t *l = xzalloc(sizeof(*l));
+	l->cache = cache;
+	l->host = xstrdup(host);
+	l->port = xstrdup(port);
+
+	cache->lookup = l;
+
+	if(!async_run(addr_lookup_work, addr_lookup_done, l)) {
+		/* async_run() ran the callbacks inline: cache->ai is filled in or
+		 * lookup_failed is set, and cache->lookup is already NULL. */
+		return false;
+	}
+
+	return true;
 }
 
 static unsigned int find_cached(address_cache_t *cache, const sockaddr_t *sa) {
@@ -172,28 +327,31 @@ const sockaddr_t *get_recent_address(address_cache_t *cache) {
 
 		if(cache->ai) {
 			free_known_addresses(cache->ai);
+			cache->ai = NULL;
+			cache->aip = NULL;
 		}
 
-		cache->aip = cache->ai = str2addrinfo(address, port, SOCK_STREAM);
+		if(host_is_numeric(address)) {
+			cache->aip = cache->ai = resolve_numeric(address, port);
+			cache->lookup_failed = false;
+		} else if(cache->lookup) {
+			/* Still resolving: report nothing yet, the caller retries. */
+			free(address);
+			free(port);
+			return NULL;
+		} else if(!cache->lookup_failed) {
+			bool started = addr_lookup_start(cache, address, port);
 
-		if(cache->ai) {
-			struct addrinfo *ai = NULL;
-
-			for(; cache->aip; cache->aip = cache->aip->ai_next) {
-				struct addrinfo *oai = ai;
-
-				ai = xzalloc(sizeof(*ai));
-				ai->ai_family = cache->aip->ai_family;
-				ai->ai_socktype = cache->aip->ai_socktype;
-				ai->ai_protocol = cache->aip->ai_protocol;
-				ai->ai_addrlen = cache->aip->ai_addrlen;
-				ai->ai_addr = xmalloc(ai->ai_addrlen);
-				memcpy(ai->ai_addr, cache->aip->ai_addr, ai->ai_addrlen);
-				ai->ai_next = oai;
+			if(started) {
+				free(address);
+				free(port);
+				return NULL;
 			}
 
-			freeaddrinfo(cache->ai);
-			cache->aip = cache->ai = ai;
+			/* No worker thread: async_run() already resolved it inline. */
+			if(!cache->ai) {
+				cache->aip = cache->ai = resolve_numeric(address, port);
+			}
 		}
 
 		free(address);
@@ -243,6 +401,9 @@ address_cache_t *open_address_cache(node_t *node) {
 	cache->cfg = NULL;
 	cache->ai = NULL;
 	cache->aip = NULL;
+	cache->lookup = NULL;
+	cache->lookup_failed = false;
+	cache->closing = false;
 	cache->tried = 0;
 	cache->data.version = ADDRESS_CACHE_VERSION;
 
@@ -267,6 +428,10 @@ void reset_address_cache(address_cache_t *cache) {
 	cache->cfg = NULL;
 	cache->ai = NULL;
 	cache->aip = NULL;
+	/* A lookup in flight keeps a pointer to this cache; dropping our
+	 * reference makes its completion callback discard the result. */
+	cache->lookup = NULL;
+	cache->lookup_failed = false;
 	cache->tried = 0;
 }
 
@@ -278,6 +443,15 @@ void close_address_cache(address_cache_t *cache) {
 
 	if(cache->ai) {
 		free_known_addresses(cache->ai);
+		cache->ai = NULL;
+		cache->aip = NULL;
+	}
+
+	if(cache->lookup) {
+		/* The worker still holds a pointer to this cache, so the completion
+		 * callback performs the actual free. */
+		cache->closing = true;
+		return;
 	}
 
 	free(cache);

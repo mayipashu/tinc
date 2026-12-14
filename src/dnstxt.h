@@ -32,4 +32,13 @@
  */
 extern char *dnstxt_lookup(const char *name, char **err) ATTR_MALLOC;
 
+/*
+ * Load the resolver configuration ahead of time, on the caller's thread.
+ *
+ * dnstxt_lookup() runs on a worker thread (see asyncjob.h) and the server list
+ * it uses is built once and then only read.  Calling this from the event loop
+ * before any lookup starts keeps that initialisation single threaded.
+ */
+extern void dnstxt_prime(void);
+
 #endif // TINC_DNSTXT_H

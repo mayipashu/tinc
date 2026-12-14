@@ -33,6 +33,11 @@ typedef struct address_cache_t {
 	struct addrinfo *aip;
 	unsigned int tried;
 
+	/* Host name resolution runs on a worker thread; see asyncjob.h. */
+	struct addr_lookup_t *lookup;
+	bool lookup_failed;     /* the last asynchronous lookup found nothing */
+	bool closing;           /* the completion callback must free this cache */
+
 	struct {
 		unsigned int version;
 		unsigned int used;

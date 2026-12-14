@@ -27,6 +27,7 @@
 
 #include "address_cache.h"
 #include "conf.h"
+#include "asyncjob.h"
 #include "discovery.h"
 #include "ecdsa.h"
 #include "event.h"
@@ -45,6 +46,211 @@ static bool materializing;
 static timeout_t discovery_timer;
 static bool timer_running;
 
+
+/*
+  Fetching a source blocks: it is a DNS query or a TLS handshake.  Both run on
+  a worker thread, and the result is parsed and published here on the event
+  loop, where hosts/ files and the outgoing connection list may be touched.
+*/
+typedef struct discovery_fetch_t {
+	discovery_source_t *source;
+	bool is_http;
+	char *url;              /* copy: the worker never reads s->url */
+	char *etag;             /* snapshot for a conditional request */
+	char *last_modified;
+
+	/* Results, filled in by the worker. */
+	char *blob;
+	char *name_hint;
+	char *err;
+	char *new_etag;
+	char *new_last_modified;
+	int status;             /* HTTP status code, 0 for non-HTTP sources */
+	bool transport_ok;      /* the request itself completed */
+} discovery_fetch_t;
+
+static void discovery_fetch_free(discovery_fetch_t *f) {
+	free(f->url);
+	free(f->etag);
+	free(f->last_modified);
+	free(f->blob);
+	free(f->name_hint);
+	free(f->err);
+	free(f->new_etag);
+	free(f->new_last_modified);
+	free(f);
+}
+
+/* Runs on the worker thread. */
+static void *discovery_fetch_work(void *arg) {
+	discovery_fetch_t *f = arg;
+
+	if(f->is_http) {
+		http_response_t response;
+
+		if(!http_get(f->url, f->etag, f->last_modified, &response, &f->err)) {
+			return NULL;
+		}
+
+		f->transport_ok = true;
+		f->status = response.status;
+
+		if(response.status == 200) {
+			f->blob = response.body ? response.body : xstrdup("");
+			response.body = NULL;
+			f->new_etag = response.etag;
+			response.etag = NULL;
+			f->new_last_modified = response.last_modified;
+			response.last_modified = NULL;
+		}
+
+		http_response_free(&response);
+	} else {
+		f->blob = discovery_fetch_url(f->url, &f->name_hint, &f->err);
+		f->transport_ok = f->blob != NULL;
+	}
+
+	return NULL;
+}
+
+static void discovery_refresh_failed(discovery_source_t *s) {
+	if(s->failures < 20) {
+		s->failures++;
+	}
+
+	/* Exponential backoff, capped at one hour. */
+	int shift = s->failures > 6 ? 6 : s->failures;
+	int delay = discovery_interval << shift;
+
+	if(delay > 3600 || delay <= 0) {
+		delay = 3600;
+	}
+
+	if(delay < 10) {
+		delay = 10;
+	}
+
+	s->next_poll = now.tv_sec + delay;
+}
+
+/* Runs on the event loop. */
+static void discovery_fetch_done(void *arg) {
+	discovery_fetch_t *f = arg;
+	discovery_source_t *s = f->source;
+
+	s->fetching = false;
+
+	if(!f->transport_ok) {
+		logger(DEBUG_ALWAYS, LOG_WARNING, "Discovery %s: %s", s->url, f->err ? f->err : "unknown error");
+		discovery_refresh_failed(s);
+		discovery_fetch_free(f);
+		return;
+	}
+
+	if(f->is_http && f->status == 304) {
+		logger(DEBUG_CONNECTIONS, LOG_DEBUG, "Discovery %s: not modified", s->url);
+		s->last_update = now.tv_sec;
+		s->failures = 0;
+		s->next_poll = now.tv_sec + discovery_interval;
+		discovery_fetch_free(f);
+		return;
+	}
+
+	if(f->is_http && f->status != 200) {
+		logger(DEBUG_ALWAYS, LOG_WARNING, "Discovery %s: HTTP status %d", s->url, f->status);
+		discovery_refresh_failed(s);
+		discovery_fetch_free(f);
+		return;
+	}
+
+	list_t entries;
+	list_setup(&entries, discovery_entry_free);
+	discovery_parse_blob(f->blob ? f->blob : "", s->name ? s->name : f->name_hint, &entries);
+
+	int count = 0;
+
+	for list_each(discovery_entry_t, e, &entries) {
+		if(e->name && check_id(e->name) && e->has_address) {
+			count++;
+		}
+	}
+
+	if(!count) {
+		logger(DEBUG_ALWAYS, LOG_WARNING, "Discovery %s: no usable peers found", s->url);
+		list_empty_list(&entries);
+		discovery_refresh_failed(s);
+		discovery_fetch_free(f);
+		return;
+	}
+
+	list_empty_list(&s->entries);
+	s->entries = entries;
+	s->last_update = now.tv_sec;
+	s->failures = 0;
+	s->next_poll = now.tv_sec + discovery_interval;
+
+	if(f->new_etag) {
+		free(s->etag);
+		s->etag = f->new_etag;
+		f->new_etag = NULL;
+	}
+
+	if(f->new_last_modified) {
+		free(s->last_modified);
+		s->last_modified = f->new_last_modified;
+		f->new_last_modified = NULL;
+	}
+
+	logger(DEBUG_CONNECTIONS, LOG_INFO, "Discovery %s: %d peer(s)", s->url, count);
+
+	discovery_materialize();
+
+	/* Let tincd retry immediately instead of waiting for the next reconnect
+	 * backoff to expire. */
+	retry();
+
+	discovery_fetch_free(f);
+}
+
+bool discovery_refresh_async(discovery_source_t *s) {
+	if(!s || s->fetching) {
+		return false;
+	}
+
+	discovery_fetch_t *f = xzalloc(sizeof(*f));
+	f->source = s;
+	f->url = xstrdup(s->url);
+	f->is_http = !strncasecmp(s->url, "http://", 7) || !strncasecmp(s->url, "https://", 8);
+
+	if(f->is_http) {
+		if(s->etag) {
+			f->etag = xstrdup(s->etag);
+		}
+
+		if(s->last_modified) {
+			f->last_modified = xstrdup(s->last_modified);
+		}
+	} else {
+		/* Build the resolver configuration here rather than on the worker:
+		 * the server list is shared and only ever written once. */
+		dnstxt_prime();
+	}
+
+	s->fetching = true;
+
+	if(!async_run(discovery_fetch_work, discovery_fetch_done, f)) {
+		/* No worker thread: async_run() already ran both callbacks inline. */
+		return true;
+	}
+
+	return true;
+}
+
+/*
+  Fetches run on worker threads, so this only starts them.  Their results land
+  in discovery_update_hook() below, on the event loop, where it is safe to
+  touch hosts/ files and ask tinc to retry its outgoing connections.
+*/
 int discovery_poll(bool force) {
 	discovery_init();
 
@@ -52,42 +258,23 @@ int discovery_poll(bool force) {
 		return 0;
 	}
 
-	int updated = 0;
+	int started = 0;
 
 	for list_each(discovery_source_t, s, &discovery_sources) {
 		if(!force && s->next_poll > now.tv_sec) {
 			continue;
 		}
 
-		if(discovery_refresh(s)) {
-			updated++;
-			s->next_poll = now.tv_sec + discovery_interval;
-		} else {
-			/* Exponential backoff, capped at one hour. */
-			if(s->failures < 20) {
-				s->failures++;
-			}
+		if(s->fetching) {
+			continue;
+		}
 
-			int shift = s->failures > 6 ? 6 : s->failures;
-			int delay = discovery_interval << shift;
-
-			if(delay > 3600 || delay <= 0) {
-				delay = 3600;
-			}
-
-			if(delay < 10) {
-				delay = 10;
-			}
-
-			s->next_poll = now.tv_sec + delay;
+		if(discovery_refresh_async(s)) {
+			started++;
 		}
 	}
 
-	if(updated) {
-		discovery_materialize();
-	}
-
-	return updated;
+	return started;
 }
 
 static char *read_plain_file(const char *fname) {
@@ -382,11 +569,8 @@ static void discovery_timer_handler(void *data) {
 		return;
 	}
 
-	if(discovery_poll(false)) {
-		/* Let tincd retry immediately instead of waiting for the next
-		 * reconnect backoff to expire. */
-		retry();
-	}
+	/* Just schedules fetches; their completion triggers materialise + retry. */
+	discovery_poll(false);
 
 	timeout_set(&discovery_timer, &(struct timeval) {
 		discovery_interval, jitter()

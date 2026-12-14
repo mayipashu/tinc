@@ -43,6 +43,7 @@ chacha_poly1305_SOURCES = \
 
 tincd_SOURCES = \
 	address_cache.c address_cache.h \
+	asyncjob.c asyncjob.h \
 	autoconnect.c autoconnect.h \
 	buffer.c buffer.h \
 	cipher.h \

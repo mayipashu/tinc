@@ -167,6 +167,10 @@ static void load_dns_servers(void) {
 	}
 }
 
+void dnstxt_prime(void) {
+	load_dns_servers();
+}
+
 /* Non-blocking connect() helpers, so we can apply our own timeout. */
 
 static bool wait_for(int fd, bool writing, int timeout_ms) {
