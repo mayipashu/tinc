@@ -29,6 +29,7 @@
 #include "conf.h"
 #include "asyncjob.h"
 #include "discovery.h"
+#include "dnstxt.h"
 #include "ecdsa.h"
 #include "event.h"
 #include "fs.h"
